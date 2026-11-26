@@ -596,7 +596,10 @@ def _make_flask_app(
                 )
 
             with _torch.no_grad():
-                results = model(img_np, conf=conf_threshold, verbose=False)
+                if service_ref._use_tracking:
+                    results = model.track(img_np, conf=conf_threshold, verbose=False, persist=True)
+                else:
+                    results = model(img_np, conf=conf_threshold, verbose=False)
 
             service_ref._dataset_frame_count += 1
             cfg = service_ref._config  # re-read in case a live upsert happened
@@ -1105,7 +1108,10 @@ class DetectionService:
                     if cfg.enhance_gamma != 1.0 or cfg.enhance_clahe:
                         frame = self._enhance_frame(frame, cfg.enhance_gamma, cfg.enhance_clahe, cfg.enhance_clahe_clip)
                     with torch.no_grad():
-                        results = m(frame, conf=cfg.conf_threshold, verbose=False)
+                        if self._use_tracking:
+                            results = m.track(frame, conf=cfg.conf_threshold, verbose=False, persist=True)
+                        else:
+                            results = m(frame, conf=cfg.conf_threshold, verbose=False)
                     self._dataset_frame_count += 1
                     frame_summary = self._process_rtsp_frame(
                         results, frame, output_url, cfg.name,
@@ -2084,9 +2090,9 @@ class DetectionService:
             should_report = True
 
         if frame_cache is not None:
-            # Storage is always dense (every frame, tagged with whether it was
-            # reportable) so `snapshot_url`/latest() never goes stale even when
-            # strict_output/state_changes_only suppress most frames.
+            # Every processed frame goes in, so `snapshot_url` never goes stale and the
+            # `cache` list is the full lead-up even when strict_output/state_changes_only
+            # suppress most reports.
             boxes_out = []
             if results and results[0].boxes is not None:
                 for b in results[0].boxes:
@@ -2099,20 +2105,18 @@ class DetectionService:
             import cv2 as _cv2
             ok, jbuf = _cv2.imencode(".jpg", frame)
             if ok:
-                frame_cache.add(jbuf.tobytes(), boxes_out, reported=should_report)
+                frame_cache.add(jbuf.tobytes(), boxes_out)
 
         if should_report:
             if frame_cache is not None:
-                # Backtrack window: only the frames that were themselves reportable,
-                # oldest first — synced to strict_output/state_changes_only so this
-                # list reflects the same "changes" the client is already seeing.
+                # Backtrack window: every frame still in the buffer, oldest first.
                 payload["cache"] = [
                     {
                         "url": f"/api/detection/services/{service_name}/cache/frame/{f.id}?token={cache_token}",
                         "timestamp": datetime.fromtimestamp(f.ts).strftime("%H:%M:%S.%f")[:-3],
                         "boxes": f.boxes,
                     }
-                    for f in frame_cache.reported_snapshot()
+                    for f in frame_cache.snapshot()
                 ]
             self._append_log(LogEntry.from_result(payload))
             _notify_internal(service_name, payload)

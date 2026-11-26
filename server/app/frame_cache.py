@@ -1,11 +1,8 @@
 """Rolling per-service JPEG frame cache, so UDP single-image clients can backtrack
 a few seconds around a detection event. Trimmed by age, count, and total size.
 
-Storage is always dense (every processed frame goes in, tagged with whether it was
-a "reportable" frame under the service's strict_output/state_changes_only settings)
-so `latest()` always reflects the true current camera frame regardless of detection.
-`reported_snapshot()` is the filtered view used for the `cache` field on outbound
-payloads, so it stays in sync with whichever reporting mode the service uses."""
+Every processed frame goes in, so `latest()` always reflects the true current camera
+frame and `snapshot()` is the full lead-up attached as the `cache` field on reports."""
 from __future__ import annotations
 
 import time
@@ -20,7 +17,6 @@ class CachedFrame:
     ts: float
     jpeg: bytes
     boxes: list[dict]
-    reported: bool  # True if this frame would also have triggered a normal report
 
 
 class FrameCache:
@@ -34,8 +30,8 @@ class FrameCache:
         self._frames: deque[CachedFrame] = deque()
         self._total_bytes = 0
 
-    def add(self, jpeg: bytes, boxes: list[dict], reported: bool = True) -> CachedFrame:
-        frame = CachedFrame(id=uuid.uuid4().hex, ts=time.time(), jpeg=jpeg, boxes=boxes, reported=reported)
+    def add(self, jpeg: bytes, boxes: list[dict]) -> CachedFrame:
+        frame = CachedFrame(id=uuid.uuid4().hex, ts=time.time(), jpeg=jpeg, boxes=boxes)
         self._frames.append(frame)
         self._total_bytes += len(jpeg)
         self._trim()
@@ -58,21 +54,16 @@ class FrameCache:
         return None
 
     def latest(self) -> CachedFrame | None:
-        """Most recent frame, always — regardless of whether it was 'reportable'."""
+        """Most recent frame."""
         return self._frames[-1] if self._frames else None
 
     def snapshot(self) -> list[CachedFrame]:
-        """Every frame currently cached, oldest first (dense, unfiltered)."""
+        """Every frame currently cached, oldest first."""
         return list(self._frames)
-
-    def reported_snapshot(self) -> list[CachedFrame]:
-        """Only the frames that qualified as reportable — synced to strict_output /
-        state_changes_only, for attaching to the outbound `cache` field."""
-        return [f for f in self._frames if f.reported]
 
 
 if __name__ == "__main__":
-    # ponytail: smallest runnable check for the eviction rules + reported filtering
+    # ponytail: smallest runnable check for the eviction rules
     c = FrameCache(max_seconds=100, max_frames=3, max_bytes=1_000_000)
     for i in range(5):
         c.add(f"f{i}".encode(), [])
@@ -92,13 +83,5 @@ if __name__ == "__main__":
     time.sleep(0.05)
     c3.add(b"y", [])
     assert len(c3.snapshot()) == 1, "time eviction failed"
-
-    c4 = FrameCache(max_seconds=100, max_frames=100, max_bytes=1_000_000)
-    c4.add(b"a", [], reported=False)
-    c4.add(b"b", [], reported=True)
-    c4.add(b"c", [], reported=False)
-    assert len(c4.snapshot()) == 3, "dense storage should keep every frame"
-    assert [f.jpeg for f in c4.reported_snapshot()] == [b"b"], "reported filter failed"
-    assert c4.latest().jpeg == b"c", "latest() must ignore the reported flag"
 
     print("frame_cache self-check OK")
