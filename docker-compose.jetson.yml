@@ -1,0 +1,19 @@
+# VisionQ on NVIDIA Jetson (JetPack 6). Image is loaded with `docker load`, not built here.
+# Start:  docker compose -f docker-compose.jetson.yml up -d
+services:
+  visionq:
+    image: ${VISIONQ_IMAGE:-visionq-jetson:1.0}
+    container_name: visionq
+    runtime: nvidia
+    restart: unless-stopped
+    ports:
+      - "${VISIONQ_PORT:-8000}:8000"
+      - "9001:9001"                    # TCP push — add one line per configured service
+      - "5500-5510:5500-5510/udp"      # UDP inputs
+    # ponytail: 1gb fits the 4 GB Orin Nano; raise only if dataloaders complain during training
+    shm_size: "1gb"
+    volumes:
+      - ${VISIONQ_DATA_DIR:-./villapro-data}:/villapro-data
+    environment:
+      - VISIONQ_SECRET=${VISIONQ_SECRET:?set VISIONQ_SECRET in .env}
+      - VISIONQ_DATA=/villapro-data

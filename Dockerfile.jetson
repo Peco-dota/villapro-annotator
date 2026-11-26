@@ -1,0 +1,50 @@
+# VisionQ for NVIDIA Jetson (JetPack 6 / L4T R36.x), arm64.
+# Build (on any PC with arm64 emulation, or on a Jetson):
+#   docker buildx build --platform linux/arm64 -f Dockerfile.jetson -t visionq-jetson:1.0 --load .
+# The base image ships CUDA, cuDNN, TensorRT and a GPU build of PyTorch matched to JetPack 6.
+# Pinned on purpose — bumping it changes TensorRT, so customers must re-convert their .engine files.
+ARG BASE=ultralytics/ultralytics:8.4.200-jetson-jetpack6
+
+# ── Stage 1: frontend — runs natively on the build machine, output is plain static files ──
+FROM --platform=$BUILDPLATFORM node:20-slim AS frontend-build
+WORKDIR /build/frontend
+COPY frontend/package.json frontend/package-lock.json* ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+# ── Stage 2: runtime ──
+FROM ${BASE}
+
+# VISIONQ_SECRET comes from .env via docker-compose.jetson.yml (required there) — no baked-in default.
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    VISIONQ_DATA=/villapro-data
+
+WORKDIR /app
+
+# Freeze the base image's GPU stack so pip can never swap in CPU-only/PyPI builds; the diff fails
+# the build if anything in it changed or was added. Skip opencv-python: the base ships
+# opencv-python-headless and both install into the same cv2/ folder (server needs no GUI).
+COPY server/requirements.txt ./
+RUN PINS='^(torch|torchvision|tensorrt|onnxruntime|onnxruntime-gpu|numpy|opencv-python|opencv-python-headless|ultralytics)==' && \
+    pip3 list --format=freeze | grep -iE "$PINS" > /tmp/gpu-pins.txt && \
+    grep -v '^opencv-python' requirements.txt > /tmp/requirements.txt && \
+    pip3 install --no-cache-dir -c /tmp/gpu-pins.txt -r /tmp/requirements.txt && \
+    pip3 list --format=freeze | grep -iE "$PINS" | diff - /tmp/gpu-pins.txt
+
+# Fail the build if the GPU stack is broken. TensorRT/CUDA need the Jetson driver at runtime,
+# so only check they are installed here; the guide's verify step checks them on the device.
+RUN python3 -c "import torch, lap, cv2, fastapi, ultralytics, importlib.util as u; \
+assert torch.version.cuda, 'CPU-only torch'; \
+assert u.find_spec('tensorrt'), 'tensorrt missing'; \
+print('torch', torch.__version__, 'cuda', torch.version.cuda, '| ultralytics', ultralytics.__version__)"
+
+COPY server/ ./
+COPY --from=frontend-build /build/frontend/dist ./static
+
+RUN mkdir -p /villapro-data/projects /villapro-data/models /villapro-data/config \
+             /villapro-data/recordings /villapro-data/debug /villapro-data/datasets
+
+EXPOSE 8000
+CMD ["python3", "main.py", "--host", "0.0.0.0", "--port", "8000"]

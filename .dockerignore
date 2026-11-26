@@ -20,3 +20,7 @@ old_app/
 # Git
 .git/
 .gitignore
+
+# Runtime data (models, recordings, users DB) — mounted as a volume, never baked in
+villapro-data/
+.env
