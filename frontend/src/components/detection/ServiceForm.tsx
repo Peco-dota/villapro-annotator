@@ -475,7 +475,7 @@ export function ServiceForm({ open, onClose, existing, existingCounter }: Props)
                 placeholder="e.g. gate_1_in, gate_2_out…" autoFocus />
             )}
 
-            <PathInput label="Model path (.pt / .onnx)" value={form.model_path}
+            <PathInput label="Model path (.pt / .onnx / .engine)" value={form.model_path}
               onChange={setVal('model_path')} filter="model"
               placeholder="yolo26n.pt" pickerTitle="Select YOLO model" />
 

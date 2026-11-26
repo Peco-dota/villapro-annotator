@@ -310,12 +310,16 @@ export interface TrainHistoryEntry {
   finished_at: string | null
   output_dir: string
   best_model: string
+  engine_model?: string
   device: string
   metrics: { precision: number; recall: number; mAP50: number; 'mAP50-95': number } | null
 }
 
 export const getTrainHistory = (): Promise<TrainHistoryEntry[]> =>
   api.get('/api/datasets/train/history').then(r => r.data)
+
+export const exportTensorRT = (model_path: string): Promise<{ job_id: string }> =>
+  api.post('/api/datasets/export-tensorrt', { model_path }).then(r => r.data)
 
 export const deleteTrainHistoryEntry = (job_id: string) =>
   api.delete(`/api/datasets/train/history/${job_id}`).then(r => r.data)

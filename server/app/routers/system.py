@@ -1,4 +1,5 @@
 """System / config API endpoints."""
+import os
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from typing import List, Optional
@@ -10,13 +11,34 @@ from app.version import VERSION
 router = APIRouter(prefix="/api/system", tags=["system"])
 
 
+def _memory_gb() -> float:
+    """Total RAM in GB (on Jetson this is shared by CPU and GPU). 0 if unknown (non-Linux)."""
+    try:
+        return round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024**3, 1)
+    except (ValueError, OSError, AttributeError):
+        return 0.0
+
+
+def _recommended_batch(mem_gb: float) -> int:
+    # 4 GB Orin Nano reports ~3.6 GB, 8 GB reports ~7.4 GB
+    if 0 < mem_gb <= 5:
+        return 2
+    if 0 < mem_gb <= 9:
+        return 4
+    return 8
+
+
 @router.get("/info")
 def get_info(_user: dict = Depends(require_user)):
     cfg = get_config()
+    mem = _memory_gb()
     return {
         "version": VERSION,
         "config_path": str(cfg.path),
         "server": cfg.to_dict(),
+        "memory_gb": mem,
+        "low_memory": 0 < mem <= 9,
+        "recommended_batch": _recommended_batch(mem),
     }
 
 

@@ -846,3 +846,63 @@ def delete_train_history_entry(job_id: str, _user: dict = Depends(require_user))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
     return {"deleted": job_id}
+
+
+# ── TensorRT export ───────────────────────────────────────────────────────────
+
+# ponytail: one export at a time — a TensorRT build takes most of the GPU memory
+_export_lock = threading.Lock()
+
+
+class ExportTrtRequest(BaseModel):
+    model_path: str
+    half: bool = True   # FP16 — roughly 2x faster on Jetson, negligible accuracy loss
+
+
+@router.post("/export-tensorrt")
+def export_tensorrt(req: ExportTrtRequest, _user: dict = Depends(require_user)):
+    """Convert a .pt model to a TensorRT .engine saved next to it.
+
+    The engine only runs on the same GPU model + TensorRT version it was built
+    with, so it must be built on the device that will run it (e.g. the Jetson).
+    """
+    if not req.model_path.endswith(".pt") or not os.path.isfile(req.model_path):
+        raise HTTPException(status_code=400, detail="model_path must be an existing .pt file.")
+    try:
+        import torch
+        has_cuda = torch.cuda.is_available()
+    except Exception:
+        has_cuda = False
+    if not has_cuda:
+        raise HTTPException(status_code=400, detail="TensorRT export needs an NVIDIA GPU (none detected).")
+    if _active_train_job and _jobs.get(_active_train_job.get("job_id", ""), {}).get("status") == "running":
+        raise HTTPException(status_code=409, detail="A training job is running. Export after it finishes.")
+    if not _export_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Another TensorRT export is already running.")
+
+    job_id = _new_job()
+
+    def _run():
+        try:
+            from ultralytics import YOLO
+            # imgsz defaults to the size the model was trained at
+            engine = YOLO(req.model_path).export(format="engine", half=req.half, device=0)
+            history = _load_history()
+            if any(e.get("best_model") == req.model_path for e in history):
+                for e in history:
+                    if e.get("best_model") == req.model_path:
+                        e["engine_model"] = str(engine)
+                _HISTORY_PATH.write_text(json.dumps(history, indent=2), encoding="utf-8")
+            _job_done(job_id, {"engine_model": str(engine)})
+        except Exception as e:
+            _job_failed(job_id, str(e))
+        finally:
+            try:
+                import torch
+                torch.cuda.empty_cache()
+            except Exception:
+                pass
+            _export_lock.release()
+
+    threading.Thread(target=_run, daemon=True).start()
+    return {"job_id": job_id}

@@ -18,7 +18,7 @@ def get_home(_user: dict = Depends(require_user)):
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif", ".webp"}
 VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v"}
-MODEL_EXTS = {".pt", ".pth", ".onnx"}
+MODEL_EXTS = {".pt", ".pth", ".onnx", ".engine"}
 YAML_EXTS  = {".yaml", ".yml"}
 JSON_EXTS  = {".json", ".annotatex"}
 ALL_EXTS   = IMAGE_EXTS | VIDEO_EXTS | MODEL_EXTS | YAML_EXTS | JSON_EXTS
@@ -28,7 +28,7 @@ _FILTERS: Dict[str, Optional[Set[str]]] = {
     "any":        ALL_EXTS,      # dirs + all known file types
     "project":    JSON_EXTS,     # .annotatex / .json
     "images_dir": IMAGE_EXTS,    # image files only
-    "model":      MODEL_EXTS,    # .pt .pth .onnx
+    "model":      MODEL_EXTS,    # .pt .pth .onnx .engine
     "video":      VIDEO_EXTS,    # video files
     "yaml":       YAML_EXTS,     # data.yaml
     "dir":        ALL_EXTS,      # directory picker — files shown as non-clickable preview

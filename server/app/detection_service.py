@@ -99,6 +99,16 @@ def _best_device() -> str:
     return "cpu"
 
 
+def _load_model(path: str, device: str):
+    """Load a YOLO model. Exported models (.engine/.onnx) choose their own device
+    and raise on .to(), so only PyTorch weights get moved."""
+    from ultralytics import YOLO
+    model = YOLO(path)
+    if os.path.splitext(path)[1].lower() in (".pt", ".pth"):
+        model.to(device)
+    return model
+
+
 def _save_dataset_frame(frame_np, service_name: str, dataset_dir: str):
     """Save a raw frame (no label) for later annotation.
 
@@ -840,10 +850,8 @@ class DetectionService:
 
     def _do_start_http(self, cfg: ServiceConfig) -> str:
         try:
-            from ultralytics import YOLO
             device = _best_device()
-            model = YOLO(cfg.model_path)
-            model.to(device)
+            model = _load_model(cfg.model_path, device)
             log.info(f"[{cfg.name}] Model loaded on {device.upper()}")
             self._model_holder["model"] = model
         except Exception as e:
@@ -877,10 +885,8 @@ class DetectionService:
 
     def _do_start_rtsp(self, cfg: ServiceConfig) -> str:
         try:
-            from ultralytics import YOLO
             device = _best_device()
-            model = YOLO(cfg.model_path)
-            model.to(device)
+            model = _load_model(cfg.model_path, device)
             log.info(f"[{cfg.name}] Model loaded on {device.upper()}")
             self._model_holder["model"] = model
         except Exception as e:
@@ -1028,10 +1034,8 @@ class DetectionService:
     def _do_start_udp_stream(self, cfg: ServiceConfig) -> str:
         """UDP MPEG-TS/H.264 stream input — sender pushes a continuous stream to our port."""
         try:
-            from ultralytics import YOLO
             device = _best_device()
-            model = YOLO(cfg.model_path)
-            model.to(device)
+            model = _load_model(cfg.model_path, device)
             log.info(f"[{cfg.name}] Model loaded on {device.upper()}")
             self._model_holder["model"] = model
         except Exception as e:
@@ -1049,10 +1053,8 @@ class DetectionService:
     def _do_start_udp_packet(self, cfg: ServiceConfig) -> str:
         """UDP packet-per-frame input — sender sends one JPEG datagram per frame."""
         try:
-            from ultralytics import YOLO
             device = _best_device()
-            model = YOLO(cfg.model_path)
-            model.to(device)
+            model = _load_model(cfg.model_path, device)
             log.info(f"[{cfg.name}] Model loaded on {device.upper()}")
             self._model_holder["model"] = model
         except Exception as e:
@@ -1155,10 +1157,8 @@ class DetectionService:
 
     def _do_start_video(self, cfg: ServiceConfig) -> str:
         try:
-            from ultralytics import YOLO
             device = _best_device()
-            model = YOLO(cfg.model_path)
-            model.to(device)
+            model = _load_model(cfg.model_path, device)
             log.info(f"[{cfg.name}] Model loaded on {device.upper()}")
             self._model_holder["model"] = model
         except Exception as e:

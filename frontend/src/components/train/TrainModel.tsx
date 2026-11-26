@@ -1,12 +1,68 @@
 import { useState, useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { trainModel, cancelTrain, getActiveTrain, trainLogUrl, getJob, getTrainHistory, deleteTrainHistoryEntry } from '../../lib/api'
+import { trainModel, cancelTrain, getActiveTrain, trainLogUrl, getJob, getTrainHistory, deleteTrainHistoryEntry, exportTensorRT, getSystemInfo } from '../../lib/api'
+import { useJobPoller } from '../../lib/useJobPoller'
 import type { TrainHistoryEntry } from '../../lib/api'
 import { Button } from '../ui/Button'
 import { PathInput } from '../ui/PathInput'
 import { Spinner } from '../ui/Spinner'
 
 const STORAGE_KEY = 'visionq_train_job'
+
+// ── TensorRT export ───────────────────────────────────────────────────────────
+
+// ponytail: job state lives in the component — navigating away mid-export loses the
+// spinner, but the export still finishes and the history row picks it up on refetch.
+function ExportTrtButton({ modelPath, compact = false }: { modelPath: string; compact?: boolean }) {
+  const qc = useQueryClient()
+  const [jobId, setJobId] = useState<string | null>(null)
+  const [err, setErr] = useState('')
+  const job = useJobPoller(jobId, 2000)
+  const engine = (job?.result as { engine_model?: string } | null)?.engine_model
+  const { data: sys } = useQuery({ queryKey: ['sysinfo'], queryFn: getSystemInfo })
+
+  useEffect(() => {
+    if (engine) qc.invalidateQueries({ queryKey: ['train-history'] })
+  }, [engine, qc])
+
+  const start = async () => {
+    if (sys?.low_memory && !window.confirm(
+      `This device has ${sys.memory_gb} GB of memory shared by CPU and GPU.
+
+` +
+      'Stop running detection services before converting, otherwise the conversion may fail. Continue?'
+    )) return
+    setErr('')
+    try {
+      setJobId((await exportTensorRT(modelPath)).job_id)
+    } catch (e) {
+      setErr((e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? String(e))
+    }
+  }
+
+  if (jobId && (!job || job.status === 'running')) return (
+    <span className="text-xs text-amber-400 flex items-center gap-1.5 whitespace-nowrap" title="Converting to TensorRT — can take 5–15 min">
+      <Spinner size={10} /> {compact ? 'Converting…' : 'Converting to TensorRT… (can take 5–15 min)'}
+    </span>
+  )
+  if (engine) return compact
+    ? <span className="text-xs text-emerald-400 whitespace-nowrap" title={engine}>✓ TensorRT</span>
+    : <span className="text-xs text-emerald-300">TensorRT engine → <span className="font-mono">{engine}</span></span>
+
+  const error = err || job?.error
+  return (
+    <span className="flex items-center gap-2">
+      <button
+        onClick={start}
+        className={`text-xs text-emerald-400 hover:text-emerald-300 cursor-pointer transition-colors ${compact ? 'text-right' : 'whitespace-nowrap'}`}
+        title="Build a TensorRT .engine next to the .pt for faster inference on this device's GPU. Use the .engine as the model path in a detection service."
+      >
+        Convert to TensorRT
+      </button>
+      {error && <span className={`text-xs text-red-400 truncate ${compact ? 'max-w-[8rem]' : 'max-w-[16rem]'}`} title={error}>{error}</span>}
+    </span>
+  )
+}
 
 // ── Training history ──────────────────────────────────────────────────────────
 
@@ -39,7 +95,7 @@ function TrainHistory({ onUseModel }: { onUseModel: (path: string) => void }) {
   )
 
   return (
-    <div className="border border-[#1e293b] rounded-xl overflow-hidden">
+    <div className="border border-[#1e293b] rounded-xl overflow-x-auto">
       <div className="px-4 py-2.5 bg-[#0f172a] border-b border-[#1e293b]">
         <span className="text-sm font-medium text-slate-200">Training History</span>
         <span className="text-xs text-slate-600 ml-2">{history.length} run{history.length !== 1 ? 's' : ''}</span>
@@ -59,7 +115,7 @@ function TrainHistory({ onUseModel }: { onUseModel: (path: string) => void }) {
                 <p className="text-slate-200 text-xs font-medium">{e.run_name}</p>
                 <p className="text-slate-600 text-[10px] font-mono mt-0.5">{e.model}</p>
               </td>
-              <td className="px-3 py-2.5 text-xs text-slate-500 whitespace-nowrap">{fmtDate(e.started_at)}</td>
+              <td className="px-3 py-2.5 text-xs text-slate-500">{fmtDate(e.started_at)}</td>
               <td className="px-3 py-2.5">
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${STATUS_STYLE[e.status] ?? STATUS_STYLE.cancelled}`}>
                   {e.status.toUpperCase()}
@@ -75,7 +131,10 @@ function TrainHistory({ onUseModel }: { onUseModel: (path: string) => void }) {
                 {e.metrics ? e.metrics['mAP50-95'].toFixed(3) : '—'}
               </td>
               <td className="px-3 py-2.5">
-                <div className="flex items-center gap-2 justify-end">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 justify-end">
+                  {e.engine_model
+                    ? <span className="text-xs text-emerald-400 whitespace-nowrap" title={e.engine_model}>✓ TensorRT</span>
+                    : e.best_model && <ExportTrtButton modelPath={e.best_model} compact />}
                   {e.best_model && (
                     <button
                       onClick={() => onUseModel(e.best_model)}
@@ -262,7 +321,9 @@ export function TrainModel() {
   const [customModelPath, setCustomModelPath] = useState('')
   const [dataYaml, setDataYaml] = useState('')
   const [epochs, setEpochs] = useState(50)
-  const [batch, setBatch] = useState(8)
+  const { data: sys } = useQuery({ queryKey: ['sysinfo'], queryFn: getSystemInfo })
+  const [batchEdit, setBatch] = useState<number | null>(null)
+  const batch = batchEdit ?? sys?.recommended_batch ?? 8  // safe default for this device's memory
   const [imgsz, setImgsz] = useState(640)
   const [patience, setPatience] = useState(15)
   const [runName, setRunName] = useState('my_training')
@@ -576,6 +637,7 @@ export function TrainModel() {
             {isDone && result?.best_model && (
               <div className="px-3 py-2 bg-green-900/20 border border-green-700/50 rounded-lg text-xs text-green-300">
                 Best weights → <span className="font-mono">{result.best_model}</span>
+                <div className="mt-1.5"><ExportTrtButton modelPath={result.best_model} /></div>
               </div>
             )}
 

@@ -45,7 +45,9 @@ WORKDIR /app
 # ultralytics (which depends on torch) doesn't pull the CPU build from PyPI.
 ARG CUDA_TORCH=false
 RUN if [ "$CUDA_TORCH" = "true" ]; then \
-      pip3 install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu121; \
+      pip3 install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu121 && \
+      # TensorRT for .engine export/inference — otherwise ultralytics pip-installs it on first use (minutes, fails offline)
+      pip3 install --no-cache-dir tensorrt-cu12==10.15.1.29; \
     fi
 
 COPY server/requirements.txt ./
