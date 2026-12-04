@@ -3,14 +3,15 @@
 Schema:
     users(id, username, hashed_password, role, created_at)
 
-Roles: 'admin' | 'customer'
+Roles: 'admin' (everything, incl. user management) | 'user' (only its `permissions`).
+Legacy role 'customer' behaves like 'user'.
 
-On first startup, two default users are seeded:
-    admin    / admin123   (role=admin)
-    customer / customer123 (role=customer)
+On first startup one account is seeded:  admin / villapro-2026
+Further accounts are created by an admin in Settings → Users.
 """
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from pathlib import Path
@@ -29,9 +30,10 @@ def _check_password(plain: str, hashed: str) -> bool:
 DB_PATH = Path(os.environ.get("VISIONQ_DATA", str(Path.home()))) / "config" / "visionq_users.db"
 
 _DEFAULT_USERS = [
-    ("admin",    "admin123",    "admin"),
-    ("customer", "customer123", "customer"),
+    ("admin", "villapro-2026", "admin"),
 ]
+# What the old fixed 'customer' account could do — default for rows created before permissions existed.
+_LEGACY_PERMS = '["detection_view", "detection_control"]'
 
 
 def _connect() -> sqlite3.Connection:
@@ -52,6 +54,9 @@ def init_db():
             created_at       TEXT    NOT NULL DEFAULT (datetime('now'))
         )
     """)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+    if "permissions" not in cols:
+        conn.execute(f"ALTER TABLE users ADD COLUMN permissions TEXT NOT NULL DEFAULT '{_LEGACY_PERMS}'")
     conn.commit()
 
     # Seed default users if table is empty
@@ -70,11 +75,17 @@ def init_db():
 def get_user(username: str) -> Optional[dict]:
     conn = _connect()
     row = conn.execute(
-        "SELECT id, username, hashed_password, role FROM users WHERE username = ?",
+        "SELECT id, username, hashed_password, role, permissions FROM users WHERE username = ?",
         (username,),
     ).fetchone()
     conn.close()
-    return dict(row) if row else None
+    return _row(row) if row else None
+
+
+def _row(row) -> dict:
+    d = dict(row)
+    d["permissions"] = json.loads(d.get("permissions") or "[]")
+    return d
 
 
 def verify_password(plain: str, hashed: str) -> bool:
@@ -95,6 +106,43 @@ def update_password(username: str, new_password: str) -> bool:
 
 def list_users() -> list[dict]:
     conn = _connect()
-    rows = conn.execute("SELECT id, username, role, created_at FROM users").fetchall()
+    rows = conn.execute("SELECT id, username, role, permissions, created_at FROM users ORDER BY id").fetchall()
     conn.close()
-    return [dict(r) for r in rows]
+    return [_row(r) for r in rows]
+
+
+def create_user(username: str, password: str, role: str, permissions: list[str]) -> None:
+    """Raises sqlite3.IntegrityError if the username exists."""
+    conn = _connect()
+    try:
+        conn.execute(
+            "INSERT INTO users (username, hashed_password, role, permissions) VALUES (?, ?, ?, ?)",
+            (username, _hash_password(password), role, json.dumps(permissions)),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def update_user(username: str, role: Optional[str] = None, permissions: Optional[list[str]] = None) -> None:
+    conn = _connect()
+    if role is not None:
+        conn.execute("UPDATE users SET role = ? WHERE username = ?", (role, username))
+    if permissions is not None:
+        conn.execute("UPDATE users SET permissions = ? WHERE username = ?", (json.dumps(permissions), username))
+    conn.commit()
+    conn.close()
+
+
+def delete_user(username: str) -> None:
+    conn = _connect()
+    conn.execute("DELETE FROM users WHERE username = ?", (username,))
+    conn.commit()
+    conn.close()
+
+
+def count_admins() -> int:
+    conn = _connect()
+    n = conn.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
+    conn.close()
+    return n

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from app.auth import require_user
+from app.auth import require_user, require_perm
 from app.counting_service import (
     get_counting_registry, CountingConfig,
     STATE_RUNNING,
@@ -84,13 +84,13 @@ class CountingConfigIn(BaseModel):
 
 
 @router.get("/services")
-def list_services(_user: dict = Depends(require_user)):
+def list_services(_user: dict = Depends(require_perm("detection_view"))):
     reg = get_counting_registry()
     return [_cfg_to_dict(c, reg) for c in reg.get_configs()]
 
 
 @router.get("/services/{name}")
-def get_service(name: str, _user: dict = Depends(require_user)):
+def get_service(name: str, _user: dict = Depends(require_perm("detection_view"))):
     reg = get_counting_registry()
     cfg = reg.get_config(name)
     if cfg is None:
@@ -99,7 +99,7 @@ def get_service(name: str, _user: dict = Depends(require_user)):
 
 
 @router.post("/services", status_code=201)
-def create_or_update_service(req: CountingConfigIn, _user: dict = Depends(require_user)):
+def create_or_update_service(req: CountingConfigIn, _user: dict = Depends(require_perm("detection_manage"))):
     cfg = CountingConfig(
         name=req.name,
         source_service=req.source_service,
@@ -119,7 +119,7 @@ def create_or_update_service(req: CountingConfigIn, _user: dict = Depends(requir
 
 
 @router.delete("/services/{name}")
-def delete_service(name: str, _user: dict = Depends(require_user)):
+def delete_service(name: str, _user: dict = Depends(require_perm("detection_manage"))):
     reg = get_counting_registry()
     if reg.get_config(name) is None:
         raise HTTPException(status_code=404, detail=f"Counter '{name}' not found.")
@@ -131,7 +131,7 @@ def delete_service(name: str, _user: dict = Depends(require_user)):
 # ── Start / stop ──────────────────────────────────────────────────────────────
 
 @router.post("/services/{name}/start")
-def start_service(name: str, _user: dict = Depends(require_user)):
+def start_service(name: str, _user: dict = Depends(require_perm("detection_control"))):
     reg = get_counting_registry()
     _counting_result_buffer.pop(name, None)
     err = reg.start(name)
@@ -141,7 +141,7 @@ def start_service(name: str, _user: dict = Depends(require_user)):
 
 
 @router.post("/services/{name}/stop")
-def stop_service(name: str, _user: dict = Depends(require_user)):
+def stop_service(name: str, _user: dict = Depends(require_perm("detection_control"))):
     reg = get_counting_registry()
     if reg.get_config(name) is None:
         raise HTTPException(status_code=404, detail=f"Counter '{name}' not found.")
@@ -152,7 +152,7 @@ def stop_service(name: str, _user: dict = Depends(require_user)):
 # ── Status ────────────────────────────────────────────────────────────────────
 
 @router.get("/services/{name}/status")
-def get_service_status(name: str, _user: dict = Depends(require_user)):
+def get_service_status(name: str, _user: dict = Depends(require_perm("detection_view"))):
     reg = get_counting_registry()
     cfg = reg.get_config(name)
     if cfg is None:
@@ -169,7 +169,7 @@ def get_service_status(name: str, _user: dict = Depends(require_user)):
 
 
 @router.get("/services/{name}/result")
-def get_service_result(name: str, _user: dict = Depends(require_user)):
+def get_service_result(name: str, _user: dict = Depends(require_perm("detection_view"))):
     """Return the last counting result for this counter (same payload as SSE/TCP push)."""
     reg = get_counting_registry()
     if reg.get_config(name) is None:
@@ -184,7 +184,7 @@ def get_service_result(name: str, _user: dict = Depends(require_user)):
 # ── Reset ─────────────────────────────────────────────────────────────────────
 
 @router.post("/services/{name}/reset")
-def reset_counts(name: str, _user: dict = Depends(require_user)):
+def reset_counts(name: str, _user: dict = Depends(require_perm("detection_control"))):
     reg = get_counting_registry()
     svc = reg.get_service(name)
     if svc is None:
@@ -201,16 +201,12 @@ async def sse_stream(name: str, request: Request, token: Optional[str] = None):
 
     Authentication: pass JWT as ?token=<value> (same as detection SSE).
     """
-    from app.auth import _SECRET, _ALGORITHM
-    from jose import JWTError, jwt as _jwt
-    from app.config import get_config
-    if not token:
-        raise HTTPException(status_code=401, detail="Missing token.")
-    try:
-        _jwt.decode(token, _SECRET, algorithms=[_ALGORITHM])
-    except JWTError:
-        if not get_config().validate_token(token):
-            raise HTTPException(status_code=401, detail="Invalid token.")
+    from app.auth import user_from_token, has_perm
+    user = user_from_token(token) if token else None
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid or missing token.")
+    if not has_perm(user, "detection_view"):
+        raise HTTPException(status_code=403, detail="Your account does not have permission for this.")
 
     reg = get_counting_registry()
     if reg.get_config(name) is None:
@@ -241,7 +237,7 @@ async def sse_stream(name: str, request: Request, token: Optional[str] = None):
 # ── Result buffer (polling fallback) ─────────────────────────────────────────
 
 @router.get("/results/all")
-def get_all_results(_user: dict = Depends(require_user)):
+def get_all_results(_user: dict = Depends(require_perm("detection_view"))):
     """Return the last 100 counting events per counter (polling fallback)."""
     return {k: list(v) for k, v in _counting_result_buffer.items()}
 
@@ -258,7 +254,7 @@ class TcpPushStartRequest(BaseModel):
 
 @router.post("/services/{name}/tcp/start")
 def start_tcp_push(name: str, req: TcpPushStartRequest,
-                   _user: dict = Depends(require_user)):
+                   _user: dict = Depends(require_perm("detection_manage"))):
     reg = get_counting_registry()
     cfg = reg.get_config(name)
     if cfg is None:
@@ -286,7 +282,7 @@ def start_tcp_push(name: str, req: TcpPushStartRequest,
 
 
 @router.post("/services/{name}/tcp/stop")
-def stop_tcp_push(name: str, _user: dict = Depends(require_user)):
+def stop_tcp_push(name: str, _user: dict = Depends(require_perm("detection_manage"))):
     reg = get_counting_registry()
     cfg = reg.get_config(name)
     get_tcp_registry().stop(name)

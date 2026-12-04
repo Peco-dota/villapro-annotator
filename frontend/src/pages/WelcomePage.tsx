@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { getRecentProjects, openProject, createProject, getSystemInfo, removeRecentProject, getActiveTrain, getActiveMergeJob, dismissMergeJob, getActiveAugJob, getServices } from '../lib/api'
-import { getUser, clearToken } from '../lib/auth'
+import { getUser, clearToken, can, useMe, type Perm } from '../lib/auth'
 import { Button } from '../components/ui/Button'
 import { Modal } from '../components/ui/Modal'
 import { Input } from '../components/ui/Input'
@@ -433,19 +433,28 @@ const IconFiles = () => (
 
 type Section = 'annotate' | 'merge' | 'augment' | 'train' | 'detection' | 'recordings' | 'debug-logs' | 'files'
 
+const SECTION_PERM: Record<Section, Perm> = {
+  annotate: 'data', merge: 'data', augment: 'data', train: 'train',
+  detection: 'detection_view', recordings: 'recordings', 'debug-logs': 'recordings', files: 'files',
+}
+const SECTIONS = Object.keys(SECTION_PERM) as Section[]
+
 export function WelcomePage() {
   const nav = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
-  const user = getUser()
-  const activeSection = (searchParams.get('tab') as Section | null) ?? 'annotate'
+  const user = useMe()
+  const allowed = SECTIONS.filter(s => can(user, SECTION_PERM[s]))
+  const requested = searchParams.get('tab') as Section | null
+  const activeSection: Section | undefined = requested && allowed.includes(requested) ? requested : allowed[0]
   const setActiveSection = (s: Section) => setSearchParams({ tab: s }, { replace: true })
+  const show = (s: Section) => allowed.includes(s)
 
   const qc = useQueryClient()
   const { data: info } = useQuery({ queryKey: ['sysinfo'], queryFn: getSystemInfo, retry: false })
-  const { data: trainActive } = useQuery({ queryKey: ['train-active'], queryFn: getActiveTrain, refetchInterval: (q) => q.state.data?.status === 'running' ? 2000 : 10000 })
-  const { data: mergeActive } = useQuery({ queryKey: ['merge-active'], queryFn: getActiveMergeJob, refetchInterval: (q) => q.state.data?.status === 'running' ? 2000 : 10000 })
-  const { data: augActive } = useQuery({ queryKey: ['aug-active'], queryFn: getActiveAugJob, refetchInterval: (q) => q.state.data?.status === 'running' ? 2000 : 10000 })
-  const { data: allServices } = useQuery({ queryKey: ['services'], queryFn: getServices, refetchInterval: 5000 })
+  const { data: trainActive } = useQuery({ queryKey: ['train-active'], queryFn: getActiveTrain, enabled: can(user, 'train'), refetchInterval: (q) => q.state.data?.status === 'running' ? 2000 : 10000 })
+  const { data: mergeActive } = useQuery({ queryKey: ['merge-active'], queryFn: getActiveMergeJob, enabled: can(user, 'data'), refetchInterval: (q) => q.state.data?.status === 'running' ? 2000 : 10000 })
+  const { data: augActive } = useQuery({ queryKey: ['aug-active'], queryFn: getActiveAugJob, enabled: can(user, 'data'), refetchInterval: (q) => q.state.data?.status === 'running' ? 2000 : 10000 })
+  const { data: allServices } = useQuery({ queryKey: ['services'], queryFn: getServices, enabled: can(user, 'detection_view'), refetchInterval: 5000 })
   const runningCount = (allServices ?? []).filter((s: { state: string }) => s.state === 'running').length
 
   const dismissMergeMut = useMutation({
@@ -515,141 +524,141 @@ export function WelcomePage() {
         <aside className="w-72 border-r border-[#1e293b] p-4 flex flex-col gap-2 shrink-0 overflow-y-auto">
           <p className="text-[10px] font-bold text-slate-600 uppercase tracking-widest px-1 mb-1">Workspace</p>
 
-          <NavTile
-            icon={<IconAnnotate />}
-            label="Annotate"
-            description="Label images, manage projects"
-            onClick={() => setActiveSection('annotate')}
-            active={activeSection === 'annotate'}
-          />
-          <NavTile
-            icon={<IconMerge />}
-            label="Merge Datasets"
-            description={
-              mergeActive?.active && mergeActive.status === 'running' && mergeActive.total > 0
-                ? `${mergeActive.progress ?? 0} / ${mergeActive.total} images`
-                : 'Combine multiple projects into one'
-            }
-            onClick={() => setActiveSection('merge')}
-            active={activeSection === 'merge'}
-            badge={mergeActive?.active ? (
-              mergeActive.status === 'running' ? (
-                <span className="flex items-center gap-1 text-[10px] font-bold text-teal-300 bg-teal-900/40 border border-teal-500/30 px-1.5 py-0.5 rounded-full">
-                  <span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse inline-block" />
-                  MERGING
-                </span>
-              ) : mergeActive.status === 'done' ? (
-                <span
-                  className="flex items-center gap-1 text-[10px] font-bold text-green-300 bg-green-900/40 border border-green-500/30 px-1.5 py-0.5 rounded-full cursor-pointer hover:bg-green-900/70 whitespace-nowrap"
-                  onClick={e => { e.stopPropagation(); dismissMergeMut.mutate() }}
-                >
-                  ✓ DONE ×
-                </span>
-              ) : mergeActive.status === 'failed' ? (
-                <span
-                  className="flex items-center gap-1 text-[10px] font-bold text-red-300 bg-red-900/40 border border-red-500/30 px-1.5 py-0.5 rounded-full cursor-pointer hover:bg-red-900/70 whitespace-nowrap"
-                  onClick={e => { e.stopPropagation(); dismissMergeMut.mutate() }}
-                >
-                  ✗ {mergeActive.error === 'Cancelled' ? 'CANCELLED' : 'FAILED'} ×
-                </span>
-              ) : undefined
-            ) : undefined}
-          />
-          <NavTile
-            icon={<IconAugment />}
-            label="Augment"
-            description={
-              augActive?.active && augActive.status === 'running' && augActive.total > 0
-                ? `${augActive.progress ?? 0} / ${augActive.total} images`
-                : 'Enrich an exported dataset with augmented copies'
-            }
-            onClick={() => setActiveSection('augment')}
-            active={activeSection === 'augment'}
-            badge={augActive?.active && !augDismissed ? (
-              augActive.status === 'running' ? (
-                <span className="flex items-center gap-1 text-[10px] font-bold text-teal-300 bg-teal-900/40 border border-teal-500/30 px-1.5 py-0.5 rounded-full whitespace-nowrap">
-                  <span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse inline-block" />
-                  AUGMENTING
-                </span>
-              ) : augActive.status === 'done' ? (
-                <span onClick={e => { e.stopPropagation(); dismissJob(augActive.job_id) }}
-                  className="flex items-center gap-1 text-[10px] font-bold text-green-300 bg-green-900/40 border border-green-500/30 px-1.5 py-0.5 rounded-full cursor-pointer hover:bg-green-900/70 whitespace-nowrap">
-                  ✓ DONE ×
-                </span>
-              ) : augActive.status === 'failed' ? (
-                <span onClick={e => { e.stopPropagation(); dismissJob(augActive.job_id) }}
-                  className="flex items-center gap-1 text-[10px] font-bold text-red-300 bg-red-900/40 border border-red-500/30 px-1.5 py-0.5 rounded-full cursor-pointer hover:bg-red-900/70 whitespace-nowrap">
-                  ✗ {augActive.error === 'Cancelled' ? 'CANCELLED' : 'FAILED'} ×
-                </span>
-              ) : undefined
-            ) : undefined}
-          />
-          <NavTile
-            icon={<IconTrain />}
-            label="Train Model"
-            description={
-              trainActive?.active
-                ? trainActive.status === 'running'
-                  ? `Epoch ${trainActive.epoch ?? 0}/${trainActive.total_epochs ?? '?'} — ${trainActive.run_name}`
-                  : trainActive.status === 'done'
-                    ? `Completed — ${trainActive.run_name}`
-                    : (trainActive.error?.includes('Cancelled') || trainActive.error?.includes('Force-stopped'))
-                      ? `Cancelled — ${trainActive.run_name}`
-                      : `Failed — ${trainActive.run_name}`
-                : 'Train YOLO from an annotated dataset'
-            }
-            onClick={() => setActiveSection('train')}
-            active={activeSection === 'train'}
-            badge={trainActive?.active && !trainDismissed ? (
-              trainActive.status === 'running' ? (
-                <span className="flex items-center gap-1 text-[10px] font-bold text-violet-300 bg-violet-900/40 border border-violet-500/30 px-1.5 py-0.5 rounded-full whitespace-nowrap">
-                  <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse inline-block" />
-                  TRAINING
-                </span>
-              ) : trainActive.status === 'done' ? (
-                <span onClick={e => { e.stopPropagation(); dismissJob(trainActive.job_id) }}
-                  className="flex items-center gap-1 text-[10px] font-bold text-green-300 bg-green-900/40 border border-green-500/30 px-1.5 py-0.5 rounded-full cursor-pointer hover:bg-green-900/70 whitespace-nowrap">
-                  ✓ DONE ×
-                </span>
-              ) : trainActive.status === 'failed' ? (
-                <span onClick={e => { e.stopPropagation(); dismissJob(trainActive.job_id) }}
-                  className="flex items-center gap-1 text-[10px] font-bold text-red-300 bg-red-900/40 border border-red-500/30 px-1.5 py-0.5 rounded-full cursor-pointer hover:bg-red-900/70 whitespace-nowrap">
-                  ✗ {(trainActive.error?.includes('Cancelled') || trainActive.error?.includes('Force-stopped')) ? 'CANCELLED' : 'FAILED'} ×
-                </span>
-              ) : undefined
-            ) : undefined}
-          />
-          <NavTile
-            icon={<IconDetection />}
-            label="Detection"
-            description={runningCount > 0
-              ? <span className="flex items-center gap-1.5 text-teal-400 font-medium"><span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse shrink-0 inline-block" />{runningCount} service{runningCount !== 1 ? 's' : ''} running</span>
-              : 'Run and monitor detection services'
-            }
-            onClick={() => setActiveSection('detection')}
-            active={activeSection === 'detection'}
-          />
-          <NavTile
-            icon={<IconRecordings />}
-            label="Recordings"
-            description="Browse, download and delete recorded streams"
-            onClick={() => setActiveSection('recordings')}
-            active={activeSection === 'recordings'}
-          />
-          <NavTile
-            icon={<IconDebugLogs />}
-            label="Debug Logs"
-            description="Browse, download and delete direction debug CSVs"
-            onClick={() => setActiveSection('debug-logs')}
-            active={activeSection === 'debug-logs'}
-          />
-          <NavTile
-            icon={<IconFiles />}
-            label="Files"
-            description="Browse, upload, download and delete server files"
-            onClick={() => setActiveSection('files')}
-            active={activeSection === 'files'}
-          />
+          {show('annotate') && <NavTile
+              icon={<IconAnnotate />}
+              label="Annotate"
+              description="Label images, manage projects"
+              onClick={() => setActiveSection('annotate')}
+              active={activeSection === 'annotate'}
+            />}
+          {show('merge') && <NavTile
+              icon={<IconMerge />}
+              label="Merge Datasets"
+              description={
+                mergeActive?.active && mergeActive.status === 'running' && mergeActive.total > 0
+                  ? `${mergeActive.progress ?? 0} / ${mergeActive.total} images`
+                  : 'Combine multiple projects into one'
+              }
+              onClick={() => setActiveSection('merge')}
+              active={activeSection === 'merge'}
+              badge={mergeActive?.active ? (
+                mergeActive.status === 'running' ? (
+                  <span className="flex items-center gap-1 text-[10px] font-bold text-teal-300 bg-teal-900/40 border border-teal-500/30 px-1.5 py-0.5 rounded-full">
+                    <span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse inline-block" />
+                    MERGING
+                  </span>
+                ) : mergeActive.status === 'done' ? (
+                  <span
+                    className="flex items-center gap-1 text-[10px] font-bold text-green-300 bg-green-900/40 border border-green-500/30 px-1.5 py-0.5 rounded-full cursor-pointer hover:bg-green-900/70 whitespace-nowrap"
+                    onClick={e => { e.stopPropagation(); dismissMergeMut.mutate() }}
+                  >
+                    ✓ DONE ×
+                  </span>
+                ) : mergeActive.status === 'failed' ? (
+                  <span
+                    className="flex items-center gap-1 text-[10px] font-bold text-red-300 bg-red-900/40 border border-red-500/30 px-1.5 py-0.5 rounded-full cursor-pointer hover:bg-red-900/70 whitespace-nowrap"
+                    onClick={e => { e.stopPropagation(); dismissMergeMut.mutate() }}
+                  >
+                    ✗ {mergeActive.error === 'Cancelled' ? 'CANCELLED' : 'FAILED'} ×
+                  </span>
+                ) : undefined
+              ) : undefined}
+            />}
+          {show('augment') && <NavTile
+              icon={<IconAugment />}
+              label="Augment"
+              description={
+                augActive?.active && augActive.status === 'running' && augActive.total > 0
+                  ? `${augActive.progress ?? 0} / ${augActive.total} images`
+                  : 'Enrich an exported dataset with augmented copies'
+              }
+              onClick={() => setActiveSection('augment')}
+              active={activeSection === 'augment'}
+              badge={augActive?.active && !augDismissed ? (
+                augActive.status === 'running' ? (
+                  <span className="flex items-center gap-1 text-[10px] font-bold text-teal-300 bg-teal-900/40 border border-teal-500/30 px-1.5 py-0.5 rounded-full whitespace-nowrap">
+                    <span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse inline-block" />
+                    AUGMENTING
+                  </span>
+                ) : augActive.status === 'done' ? (
+                  <span onClick={e => { e.stopPropagation(); dismissJob(augActive.job_id) }}
+                    className="flex items-center gap-1 text-[10px] font-bold text-green-300 bg-green-900/40 border border-green-500/30 px-1.5 py-0.5 rounded-full cursor-pointer hover:bg-green-900/70 whitespace-nowrap">
+                    ✓ DONE ×
+                  </span>
+                ) : augActive.status === 'failed' ? (
+                  <span onClick={e => { e.stopPropagation(); dismissJob(augActive.job_id) }}
+                    className="flex items-center gap-1 text-[10px] font-bold text-red-300 bg-red-900/40 border border-red-500/30 px-1.5 py-0.5 rounded-full cursor-pointer hover:bg-red-900/70 whitespace-nowrap">
+                    ✗ {augActive.error === 'Cancelled' ? 'CANCELLED' : 'FAILED'} ×
+                  </span>
+                ) : undefined
+              ) : undefined}
+            />}
+          {show('train') && <NavTile
+              icon={<IconTrain />}
+              label="Train Model"
+              description={
+                trainActive?.active
+                  ? trainActive.status === 'running'
+                    ? `Epoch ${trainActive.epoch ?? 0}/${trainActive.total_epochs ?? '?'} — ${trainActive.run_name}`
+                    : trainActive.status === 'done'
+                      ? `Completed — ${trainActive.run_name}`
+                      : (trainActive.error?.includes('Cancelled') || trainActive.error?.includes('Force-stopped'))
+                        ? `Cancelled — ${trainActive.run_name}`
+                        : `Failed — ${trainActive.run_name}`
+                  : 'Train YOLO from an annotated dataset'
+              }
+              onClick={() => setActiveSection('train')}
+              active={activeSection === 'train'}
+              badge={trainActive?.active && !trainDismissed ? (
+                trainActive.status === 'running' ? (
+                  <span className="flex items-center gap-1 text-[10px] font-bold text-violet-300 bg-violet-900/40 border border-violet-500/30 px-1.5 py-0.5 rounded-full whitespace-nowrap">
+                    <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse inline-block" />
+                    TRAINING
+                  </span>
+                ) : trainActive.status === 'done' ? (
+                  <span onClick={e => { e.stopPropagation(); dismissJob(trainActive.job_id) }}
+                    className="flex items-center gap-1 text-[10px] font-bold text-green-300 bg-green-900/40 border border-green-500/30 px-1.5 py-0.5 rounded-full cursor-pointer hover:bg-green-900/70 whitespace-nowrap">
+                    ✓ DONE ×
+                  </span>
+                ) : trainActive.status === 'failed' ? (
+                  <span onClick={e => { e.stopPropagation(); dismissJob(trainActive.job_id) }}
+                    className="flex items-center gap-1 text-[10px] font-bold text-red-300 bg-red-900/40 border border-red-500/30 px-1.5 py-0.5 rounded-full cursor-pointer hover:bg-red-900/70 whitespace-nowrap">
+                    ✗ {(trainActive.error?.includes('Cancelled') || trainActive.error?.includes('Force-stopped')) ? 'CANCELLED' : 'FAILED'} ×
+                  </span>
+                ) : undefined
+              ) : undefined}
+            />}
+          {show('detection') && <NavTile
+              icon={<IconDetection />}
+              label="Detection"
+              description={runningCount > 0
+                ? <span className="flex items-center gap-1.5 text-teal-400 font-medium"><span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse shrink-0 inline-block" />{runningCount} service{runningCount !== 1 ? 's' : ''} running</span>
+                : 'Run and monitor detection services'
+              }
+              onClick={() => setActiveSection('detection')}
+              active={activeSection === 'detection'}
+            />}
+          {show('recordings') && <NavTile
+              icon={<IconRecordings />}
+              label="Recordings"
+              description="Browse, download and delete recorded streams"
+              onClick={() => setActiveSection('recordings')}
+              active={activeSection === 'recordings'}
+            />}
+          {show('debug-logs') && <NavTile
+              icon={<IconDebugLogs />}
+              label="Debug Logs"
+              description="Browse, download and delete direction debug CSVs"
+              onClick={() => setActiveSection('debug-logs')}
+              active={activeSection === 'debug-logs'}
+            />}
+          {show('files') && <NavTile
+              icon={<IconFiles />}
+              label="Files"
+              description="Browse, upload, download and delete server files"
+              onClick={() => setActiveSection('files')}
+              active={activeSection === 'files'}
+            />}
         </aside>
 
         {/* Main content */}
@@ -665,6 +674,11 @@ export function WelcomePage() {
           {activeSection === 'recordings' && <RecordingsSection />}
           {activeSection === 'debug-logs' && <DebugLogsSection />}
           {activeSection === 'files' && <FilesSection />}
+          {!activeSection && (
+            <p className="text-sm text-slate-400 py-16 text-center">
+              Your account has no modules assigned yet. Ask an administrator to give you access.
+            </p>
+          )}
 
         </main>
       </div>

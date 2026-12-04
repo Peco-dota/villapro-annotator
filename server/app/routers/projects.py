@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app.auth import require_user
+from app.auth import require_user, require_perm
 from app.project import Project
 from app.utils import load_recent_projects, add_recent_project, remove_recent_project
 
@@ -49,7 +49,7 @@ def _get_project(project_path: str) -> Project:
 @router.get("/recent")
 def list_recent(
     show_all: bool = Query(False, alias="all"),
-    current_user: dict = Depends(require_user),
+    current_user: dict = Depends(require_perm("data")),
 ):
     paths = load_recent_projects()
     result = []
@@ -93,7 +93,7 @@ class OpenProjectRequest(BaseModel):
 
 
 @router.post("/open")
-def open_project(req: OpenProjectRequest, _user: dict = Depends(require_user)):
+def open_project(req: OpenProjectRequest, _user: dict = Depends(require_perm("data"))):
     if not os.path.isfile(req.path):
         raise HTTPException(status_code=404, detail="File not found.")
     try:
@@ -115,7 +115,7 @@ class CreateProjectRequest(BaseModel):
 
 
 @router.post("/create", status_code=201)
-def create_project(req: CreateProjectRequest, current_user: dict = Depends(require_user)):
+def create_project(req: CreateProjectRequest, current_user: dict = Depends(require_perm("data"))):
     if not req.image_folders:
         raise HTTPException(status_code=400, detail="At least one image folder is required.")
     for folder in req.image_folders:
@@ -158,13 +158,13 @@ def create_project(req: CreateProjectRequest, current_user: dict = Depends(requi
 
 
 @router.delete("/close")
-def close_project(path: str, _user: dict = Depends(require_user)):
+def close_project(path: str, _user: dict = Depends(require_perm("data"))):
     _open_projects.pop(path, None)
     return {"closed": path}
 
 
 @router.delete("/recent")
-def remove_from_recent(path: str, _user: dict = Depends(require_user)):
+def remove_from_recent(path: str, _user: dict = Depends(require_perm("data"))):
     _open_projects.pop(path, None)
     remove_recent_project(path)
     return {"removed": path}
@@ -173,19 +173,19 @@ def remove_from_recent(path: str, _user: dict = Depends(require_user)):
 # ── Project state ─────────────────────────────────────────────────────────────
 
 @router.get("/")
-def list_open_projects(_user: dict = Depends(require_user)):
+def list_open_projects(_user: dict = Depends(require_perm("data"))):
     return [_project_summary(p) for p in _open_projects.values()]
 
 
 @router.get("/info")
-def get_project_info(path: str, _user: dict = Depends(require_user)):
+def get_project_info(path: str, _user: dict = Depends(require_perm("data"))):
     return _project_summary(_get_project(path))
 
 
 # ── Save ──────────────────────────────────────────────────────────────────────
 
 @router.post("/save")
-def save_project(path: str, _user: dict = Depends(require_user)):
+def save_project(path: str, _user: dict = Depends(require_perm("data"))):
     p = _get_project(path)
     try:
         p.save()
@@ -200,7 +200,7 @@ class SaveAsRequest(BaseModel):
 
 
 @router.post("/save-as")
-def save_project_as(req: SaveAsRequest, _user: dict = Depends(require_user)):
+def save_project_as(req: SaveAsRequest, _user: dict = Depends(require_perm("data"))):
     p = _get_project(req.path)
     try:
         p.save(req.new_path)
@@ -214,7 +214,7 @@ def save_project_as(req: SaveAsRequest, _user: dict = Depends(require_user)):
 # ── Images ────────────────────────────────────────────────────────────────────
 
 @router.get("/images")
-def list_images(path: str, _user: dict = Depends(require_user)):
+def list_images(path: str, _user: dict = Depends(require_perm("data"))):
     p = _get_project(path)
     return [
         {
@@ -227,7 +227,7 @@ def list_images(path: str, _user: dict = Depends(require_user)):
 
 
 @router.get("/images/file")
-def get_image_file(path: str, filename: str, _user: dict = Depends(require_user)):
+def get_image_file(path: str, filename: str, _user: dict = Depends(require_perm("data"))):
     p = _get_project(path)
     img_path = p.image_path(filename)
     if not os.path.isfile(img_path):
@@ -236,7 +236,7 @@ def get_image_file(path: str, filename: str, _user: dict = Depends(require_user)
 
 
 @router.delete("/images")
-def delete_image(path: str, filename: str, _user: dict = Depends(require_user)):
+def delete_image(path: str, filename: str, _user: dict = Depends(require_perm("data"))):
     p = _get_project(path)
     img_path = p.image_path(filename)
     label_path = str(Path(img_path).parent / (Path(img_path).stem + ".txt"))
@@ -262,7 +262,7 @@ def delete_image(path: str, filename: str, _user: dict = Depends(require_user)):
 
 
 @router.post("/images/rescan")
-def rescan_images(path: str, _user: dict = Depends(require_user)):
+def rescan_images(path: str, _user: dict = Depends(require_perm("data"))):
     p = _get_project(path)
     count = p.scan_images()
     p.invalidate_annotated_count()
@@ -289,7 +289,7 @@ class UpdateClassRequest(BaseModel):
 
 
 @router.get("/classes")
-def list_classes(path: str, _user: dict = Depends(require_user)):
+def list_classes(path: str, _user: dict = Depends(require_perm("data"))):
     p = _get_project(path)
     return [
         {**c.to_dict(), "annotation_count": p.class_annotation_count(c.id)}
@@ -298,14 +298,14 @@ def list_classes(path: str, _user: dict = Depends(require_user)):
 
 
 @router.post("/classes", status_code=201)
-def add_class(req: AddClassRequest, _user: dict = Depends(require_user)):
+def add_class(req: AddClassRequest, _user: dict = Depends(require_perm("data"))):
     p = _get_project(req.path)
     c = p.add_class(req.name)
     return c.to_dict()
 
 
 @router.delete("/classes")
-def remove_class(req: RemoveClassRequest, _user: dict = Depends(require_user)):
+def remove_class(req: RemoveClassRequest, _user: dict = Depends(require_perm("data"))):
     p = _get_project(req.path)
     if not p.remove_class(req.cls_id):
         raise HTTPException(status_code=404, detail="Class not found.")
@@ -314,7 +314,7 @@ def remove_class(req: RemoveClassRequest, _user: dict = Depends(require_user)):
 
 
 @router.patch("/classes")
-def update_class(req: UpdateClassRequest, _user: dict = Depends(require_user)):
+def update_class(req: UpdateClassRequest, _user: dict = Depends(require_perm("data"))):
     p = _get_project(req.path)
     c = p.get_class(req.cls_id)
     if c is None:
@@ -330,12 +330,12 @@ def update_class(req: UpdateClassRequest, _user: dict = Depends(require_user)):
 # ── Settings ──────────────────────────────────────────────────────────────────
 
 @router.get("/settings")
-def get_project_settings(path: str, _user: dict = Depends(require_user)):
+def get_project_settings(path: str, _user: dict = Depends(require_perm("data"))):
     return _get_project(path).settings
 
 
 @router.patch("/settings")
-def update_project_settings(path: str, settings: dict, _user: dict = Depends(require_user)):
+def update_project_settings(path: str, settings: dict, _user: dict = Depends(require_perm("data"))):
     p = _get_project(path)
     p.settings.update(settings)
     p.modified = True

@@ -17,6 +17,7 @@ import {
 import type { ServiceConfig, ServiceStatus, CountingStatus, CountingResult } from '../../lib/types'
 import { Spinner } from '../ui/Spinner'
 import { Button } from '../ui/Button'
+import { can, useMe } from '../../lib/auth'
 
 interface Props {
   service: ServiceConfig
@@ -486,6 +487,9 @@ function dirLabel(d: string | undefined, conf: number | undefined, detected: boo
 type DrawStep = 'off' | 'pt_a' | 'pt_b' | 'side' | 'done'
 
 function InlinePreview({ service, onStop, runKey, counterExists }: { service: ServiceConfig; onStop: () => void; runKey: string; counterExists: boolean }) {
+  const me = useMe()
+  const canControl = can(me, 'detection_control')
+  const canManage = can(me, 'detection_manage')
   const isCounter = service.kind === 'counter'
   const mjpegUrl = useMemo(() => getMjpegStreamUrl(service.name), [service.name])
   const isVideo = service.input_mode === 'video'
@@ -599,7 +603,7 @@ function InlinePreview({ service, onStop, runKey, counterExists }: { service: Se
             </div>
             <div className="flex items-center gap-3">
               {/* Gate line controls in header — only when line trigger active */}
-              {service.gate_trigger_mode === 'line' && (
+              {service.gate_trigger_mode === 'line' && canManage && (
                 <div className="flex items-center gap-2 border-r border-[#1e293b] pr-3">
                   {drawStep === 'off' && (
                     <button onClick={() => setDrawStep('pt_a')}
@@ -705,7 +709,7 @@ function InlinePreview({ service, onStop, runKey, counterExists }: { service: Se
                   <span className="w-10 shrink-0">{fmtTime(dur)}</span>
                 </div>
               )}
-              <div className="flex items-center gap-1.5 flex-wrap">
+              {canControl && <div className="flex items-center gap-1.5 flex-wrap">
                 <Button size="sm" variant="ghost" onClick={() => seekToMut.mutate(0)} title="Go to start">⏮</Button>
                 <Button size="sm" variant="ghost" onClick={() => seekMut.mutate(-15000)}>-15s</Button>
                 <Button size="sm" variant="ghost" onClick={() => seekMut.mutate(-5000)}>-5s</Button>
@@ -730,7 +734,7 @@ function InlinePreview({ service, onStop, runKey, counterExists }: { service: Se
                     </button>
                   ))}
                 </div>
-              </div>
+              </div>}
             </div>
           )}
         </div>
@@ -821,6 +825,9 @@ function InlinePreview({ service, onStop, runKey, counterExists }: { service: Se
 
 export function ServiceCard({ service, hasCounter, onEdit, onDuplicate, onPreview }: Props) {
   const qc = useQueryClient()
+  const me = useMe()
+  const canControl = can(me, 'detection_control')
+  const canManage = can(me, 'detection_manage')
   const [showLog, setShowLog] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [runKey, setRunKey] = useState('init')
@@ -1008,13 +1015,13 @@ export function ServiceCard({ service, hasCounter, onEdit, onDuplicate, onPrevie
 
         {/* Row 2: action buttons */}
         <div className="flex items-center gap-2 flex-wrap">
-          {(stopped || hasError) && (
+          {canControl && (stopped || hasError) && (
             <Btn color="bg-violet-700 hover:bg-violet-600 text-white"
               onClick={() => startMut.mutate()} disabled={startMut.isPending}>
               {startMut.isPending ? <Spinner size={11} /> : '▶  Start'}
             </Btn>
           )}
-          {(running || loading) && (
+          {canControl && (running || loading) && (
             <Btn color="bg-red-700 hover:bg-red-600 text-white"
               onClick={() => stopMut.mutate()} disabled={stopMut.isPending}>
               {stopMut.isPending ? <Spinner size={11} /> : '■  Stop'}
@@ -1022,14 +1029,14 @@ export function ServiceCard({ service, hasCounter, onEdit, onDuplicate, onPrevie
           )}
           {running && isRtspOrVideo && (
             <>
-              <Btn
+              {canControl && <Btn
                 color={isRec ? 'bg-red-900 border border-red-700 text-red-300 hover:bg-red-800' : 'bg-[#1e293b] text-slate-300 hover:bg-slate-700'}
                 onClick={() => isRec ? recStopMut.mutate() : recStartMut.mutate()}
                 disabled={(!isRec && !service.record_dir) || (isRec ? recStopMut.isPending : recStartMut.isPending)}
                 title={!isRec && !service.record_dir ? 'Set a recording directory in the service config first' : 'Toggle input stream recording'}
               >
                 {isRec ? '■  Rec Off' : '●  Rec'}
-              </Btn>
+              </Btn>}
               <Btn
                 color={isPrev ? 'bg-blue-800 border border-blue-600 text-blue-200 hover:bg-blue-700' : 'bg-[#1e293b] text-slate-300 hover:bg-slate-700'}
                 onClick={handlePreviewToggle}
@@ -1038,17 +1045,17 @@ export function ServiceCard({ service, hasCounter, onEdit, onDuplicate, onPrevie
               >
                 {isPrev ? '■  Preview' : '👁  Preview'}
               </Btn>
-              <Btn
+              {canManage && <Btn
                 color={isDbg ? 'bg-green-900 border border-green-700 text-green-300 hover:bg-green-800' : 'bg-[#1e293b] text-slate-300 hover:bg-slate-700'}
                 onClick={() => isDbg ? dbgStopMut.mutate() : dbgStartMut.mutate()}
                 disabled={isDbg ? dbgStopMut.isPending : dbgStartMut.isPending}
                 title="Capture direction debug CSV"
               >
                 {isDbg ? '■  Debug' : '⏺  Debug'}
-              </Btn>
+              </Btn>}
             </>
           )}
-          {running && (
+          {canManage && running && (
             <Btn
               color={isDs ? 'bg-teal-900 border border-teal-700 text-teal-300 hover:bg-teal-800' : 'bg-[#1e293b] text-slate-300 hover:bg-slate-700'}
               onClick={() => isDs ? dsStopMut.mutate() : dsStartMut.mutate()}
@@ -1058,7 +1065,7 @@ export function ServiceCard({ service, hasCounter, onEdit, onDuplicate, onPrevie
               {isDs ? '■  Dataset' : '⏺  Dataset'}
             </Btn>
           )}
-          {service.tcp_push_enabled && (
+          {canManage && service.tcp_push_enabled && (
             <Btn
               color={isTcp ? 'bg-orange-900 border border-orange-700 text-orange-300 hover:bg-orange-800' : 'bg-[#1e293b] text-slate-300 hover:bg-slate-700'}
               onClick={() => isTcp ? tcpStopMut.mutate() : tcpStartMut.mutate()}
@@ -1068,7 +1075,7 @@ export function ServiceCard({ service, hasCounter, onEdit, onDuplicate, onPrevie
               {isTcp ? `■  TCP :${service.tcp_push_port}` : `⏺  TCP :${service.tcp_push_port}`}
             </Btn>
           )}
-          {counterRunning && (
+          {canControl && counterRunning && (
             <Btn
               color="bg-teal-900/60 border border-teal-700/50 text-teal-300 hover:bg-teal-800/60"
               onClick={() => cntResetMut.mutate()}
@@ -1082,7 +1089,7 @@ export function ServiceCard({ service, hasCounter, onEdit, onDuplicate, onPrevie
             onClick={() => setShowLog(v => !v)}>
             {showLog ? '▼ Log' : '▶ Log'}
           </Btn>
-          <div className="relative ml-auto">
+          {(canControl || canManage) && <div className="relative ml-auto">
             <button
               onClick={() => setMoreOpen(v => !v)}
               className="w-8 h-8 flex items-center justify-center rounded text-slate-500 hover:text-slate-200 hover:bg-slate-700 cursor-pointer text-lg"
@@ -1091,8 +1098,9 @@ export function ServiceCard({ service, hasCounter, onEdit, onDuplicate, onPrevie
               <>
                 <div className="fixed inset-0 z-10" onClick={() => setMoreOpen(false)} />
                 <div className="absolute right-0 top-9 z-20 bg-[#1e293b] border border-[#334155] rounded-lg shadow-xl py-1 w-44">
-                  <MenuItem icon="↺" label="Relaunch" disabled={loading}
-                    onClick={() => { restartMut.mutate(); setMoreOpen(false) }} />
+                  {canControl && <MenuItem icon="↺" label="Relaunch" disabled={loading}
+                    onClick={() => { restartMut.mutate(); setMoreOpen(false) }} />}
+                  {canManage && <>
                   <MenuItem icon="✎" label="Edit config" disabled={running || loading}
                     onClick={() => { onEdit(); setMoreOpen(false) }} />
                   <MenuItem icon="⧉" label="Duplicate"
@@ -1103,10 +1111,11 @@ export function ServiceCard({ service, hasCounter, onEdit, onDuplicate, onPrevie
                       if (confirm(`Remove service "${service.name}"?`)) delMut.mutate()
                       setMoreOpen(false)
                     }} />
+                  </>}
                 </div>
               </>
             )}
-          </div>
+          </div>}
         </div>
       </div>
 

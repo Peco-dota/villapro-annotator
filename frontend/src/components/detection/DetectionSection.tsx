@@ -9,6 +9,7 @@ import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
 import { Input } from '../ui/Input'
 import { Spinner } from '../ui/Spinner'
+import { can, useMe } from '../../lib/auth'
 
 function DuplicateModal({ service, onClose }: { service: ServiceConfig; onClose: () => void }) {
   const qc = useQueryClient()
@@ -54,6 +55,7 @@ export function DetectionSection() {
     refetchInterval: 5000,
   })
 
+  const canManage = can(useMe(), 'detection_manage')
   const openCreate = () => { setEditTarget(undefined); setFormOpen(true) }
   const openEdit = (s: ServiceConfig) => { setEditTarget(s); setFormOpen(true) }
 
@@ -91,7 +93,7 @@ export function DetectionSection() {
               Open in new tab
             </button>
           )}
-          {activeTab === 'services' && (
+          {activeTab === 'services' && canManage && (
             <Button variant="primary" size="sm" onClick={openCreate}>+ Add Service</Button>
           )}
         </div>
@@ -111,7 +113,7 @@ export function DetectionSection() {
             <div className="flex flex-col items-center py-16 text-center gap-3">
               <div className="w-12 h-12 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-xl">⚡</div>
               <p className="text-slate-400 text-sm">No detection services configured yet.</p>
-              <Button variant="primary" size="sm" onClick={openCreate}>+ Add Service</Button>
+              {canManage && <Button variant="primary" size="sm" onClick={openCreate}>+ Add Service</Button>}
             </div>
           ) : (
             services.map(s => (

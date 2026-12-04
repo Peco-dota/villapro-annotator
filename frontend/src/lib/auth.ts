@@ -1,9 +1,25 @@
+import { useQuery } from '@tanstack/react-query'
+import { getMe } from './api'
+
 const TOKEN_KEY = 'visionq_token'
 const USER_KEY = 'visionq_user'
 
 export interface AuthUser {
   username: string
-  role: 'admin' | 'customer'
+  role: string                // 'admin' | 'user' (legacy: 'customer')
+  permissions?: string[]
+}
+
+export type Perm = 'data' | 'train' | 'detection_view' | 'detection_control' | 'detection_manage' | 'recordings' | 'files'
+
+export function can(user: AuthUser | null | undefined, perm: Perm): boolean {
+  return user?.role === 'admin' || !!user?.permissions?.includes(perm)
+}
+
+/** Current user, refreshed from the server (permissions can change while logged in). */
+export function useMe(): AuthUser | null {
+  const { data } = useQuery<AuthUser>({ queryKey: ['me'], queryFn: getMe, staleTime: 30_000 })
+  return data ?? getUser()
 }
 
 export function getToken(): string | null {

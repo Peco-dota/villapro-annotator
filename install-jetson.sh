@@ -107,7 +107,7 @@ esac
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo
 echo -e "\033[1;32mHotovo.\033[0m  Otvorte v prehliadači:  http://${IP:-<IP-adresa-zariadenia>}:$PORT"
-echo "Prvé prihlásenie: meno admin, heslo admin123 – heslo ihneď zmeňte (Settings → Account)."
+echo "Prihlásenie: meno admin, heslo villapro-2026. Ďalšie účty vytvoríte v Settings → Users."
 echo
 echo "Kontrolný výpis pre dodávateľa:"
 echo "  VisionQ $VERSION | $(grep -o 'R36[^,]*, REVISION: [0-9.]*' /etc/nv_tegra_release 2>/dev/null || echo 'L4T ?') | GPU: ${GPU:-žiadny} | RAM: $(free -g | awk '/Mem/ {print $2}') GB"

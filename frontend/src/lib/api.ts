@@ -37,6 +37,15 @@ export const getMe = () => api.get('/api/auth/me').then(r => r.data)
 export const changePassword = (current_password: string, new_password: string) =>
   api.post('/api/auth/change-password', { current_password, new_password }).then(r => r.data)
 
+export interface UserAccount { id: number; username: string; role: string; permissions: string[]; created_at: string }
+export const getUsers = (): Promise<UserAccount[]> => api.get('/api/auth/users').then(r => r.data)
+export const createUser = (body: { username: string; password: string; role: string; permissions: string[] }) =>
+  api.post('/api/auth/users', body).then(r => r.data)
+export const updateUser = (username: string, body: { role?: string; permissions?: string[]; password?: string }) =>
+  api.patch(`/api/auth/users/${encodeURIComponent(username)}`, body).then(r => r.data)
+export const deleteUser = (username: string) =>
+  api.delete(`/api/auth/users/${encodeURIComponent(username)}`).then(r => r.data)
+
 // ── System ────────────────────────────────────────────────────────────────────
 export const getSystemInfo = () => api.get('/api/system/info').then(r => r.data)
 export const getTokens = () => api.get('/api/system/tokens').then(r => r.data)

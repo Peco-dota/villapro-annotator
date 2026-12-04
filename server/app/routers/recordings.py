@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 
-from app.auth import require_user
+from app.auth import require_user, require_perm
 from app.detection_service import get_registry
 
 router = APIRouter(prefix="/api/recordings", tags=["recordings"])
@@ -36,7 +36,7 @@ def _is_safe_mp4(path: str) -> bool:
 
 
 @router.get("")
-def list_recordings(_user: dict = Depends(require_user)):
+def list_recordings(_user: dict = Depends(require_perm("recordings"))):
     """Return all .mp4 recording files found across all configured recording directories."""
     base_dirs = _collect_dirs()
     seen: set[str] = set()
@@ -72,7 +72,7 @@ def list_recordings(_user: dict = Depends(require_user)):
 def download_recording(
     path: str = Query(...),
     token: Optional[str] = None,
-    _user: dict = Depends(require_user),
+    _user: dict = Depends(require_perm("recordings")),
 ):
     """Stream a recording file as an attachment download."""
     if not _is_safe_mp4(path):
@@ -89,7 +89,7 @@ def download_recording(
 @router.delete("")
 def delete_recording(
     path: str = Query(...),
-    _user: dict = Depends(require_user),
+    _user: dict = Depends(require_perm("recordings")),
 ):
     """Permanently delete a recording file."""
     if not _is_safe_mp4(path):

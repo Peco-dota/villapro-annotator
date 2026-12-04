@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app.auth import require_user
+from app.auth import require_user, require_perm
 from app.augmentation import AugConfig, run_augmentation, augment_from_folder
 from app.utils import export_yolo, export_coco, batch_export_yolo, split_dataset
 from app.routers.projects import _get_project
@@ -74,7 +74,7 @@ def _job_failed(job_id: str, error: str):
 
 
 @router.get("/jobs/{job_id}")
-def get_job(job_id: str, _user: dict = Depends(require_user)):
+def get_job(job_id: str, _user: dict = Depends(require_perm("data", "train"))):
     job = _jobs.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
@@ -82,7 +82,7 @@ def get_job(job_id: str, _user: dict = Depends(require_user)):
 
 
 @router.post("/jobs/{job_id}/cancel")
-def cancel_job(job_id: str, _user: dict = Depends(require_user)):
+def cancel_job(job_id: str, _user: dict = Depends(require_perm("data", "train"))):
     if job_id not in _jobs:
         raise HTTPException(status_code=404, detail="Job not found.")
     if _jobs[job_id].get("status") != "running":
@@ -94,7 +94,7 @@ def cancel_job(job_id: str, _user: dict = Depends(require_user)):
 
 
 @router.get("/augment/active")
-def get_active_aug(_user: dict = Depends(require_user)):
+def get_active_aug(_user: dict = Depends(require_perm("data"))):
     if not _active_aug_job:
         return {"active": False}
     job_id = _active_aug_job.get("job_id")
@@ -103,7 +103,7 @@ def get_active_aug(_user: dict = Depends(require_user)):
 
 
 @router.get("/merge/active")
-def get_active_merge(_user: dict = Depends(require_user)):
+def get_active_merge(_user: dict = Depends(require_perm("data"))):
     if not _active_merge_job:
         return {"active": False}
     job_id = _active_merge_job.get("job_id")
@@ -112,7 +112,7 @@ def get_active_merge(_user: dict = Depends(require_user)):
 
 
 @router.delete("/merge/active")
-def dismiss_merge(_user: dict = Depends(require_user)):
+def dismiss_merge(_user: dict = Depends(require_perm("data"))):
     global _active_merge_job
     if not _active_merge_job:
         return {"dismissed": False}
@@ -135,7 +135,7 @@ class AutoAnnotateRequest(BaseModel):
 
 @router.post("/auto-annotate")
 def start_auto_annotate(req: AutoAnnotateRequest, background_tasks: BackgroundTasks,
-                        _user: dict = Depends(require_user)):
+                        _user: dict = Depends(require_perm("data"))):
     if not os.path.isfile(req.model_path):
         raise HTTPException(status_code=400, detail=f"Model file not found: {req.model_path}")
 
@@ -254,7 +254,7 @@ class ExportYoloRequest(BaseModel):
 
 @router.post("/export/yolo")
 def export_yolo_endpoint(req: ExportYoloRequest, background_tasks: BackgroundTasks,
-                         _user: dict = Depends(require_user)):
+                         _user: dict = Depends(require_perm("data"))):
     p = _get_project(req.project_path)
     job_id = _new_job()
 
@@ -282,7 +282,7 @@ class ExportCocoRequest(BaseModel):
 
 @router.post("/export/coco")
 def export_coco_endpoint(req: ExportCocoRequest, background_tasks: BackgroundTasks,
-                         _user: dict = Depends(require_user)):
+                         _user: dict = Depends(require_perm("data"))):
     p = _get_project(req.project_path)
     job_id = _new_job()
 
@@ -309,7 +309,7 @@ class BatchExportRequest(BaseModel):
 
 @router.post("/export/batch")
 def batch_export_endpoint(req: BatchExportRequest, background_tasks: BackgroundTasks,
-                          _user: dict = Depends(require_user)):
+                          _user: dict = Depends(require_perm("data"))):
     for src in req.sources:
         if not os.path.exists(src):
             raise HTTPException(status_code=400, detail=f"Source not found: {src}")
@@ -360,7 +360,7 @@ class SplitRequest(BaseModel):
 
 @router.post("/split")
 def split_dataset_endpoint(req: SplitRequest, background_tasks: BackgroundTasks,
-                           _user: dict = Depends(require_user)):
+                           _user: dict = Depends(require_perm("data"))):
     if not os.path.isdir(req.folder):
         raise HTTPException(status_code=400, detail="Folder not found.")
 
@@ -446,7 +446,7 @@ def _build_aug_config(req) -> AugConfig:
 
 @router.post("/augment/project")
 def augment_project_endpoint(req: AugmentProjectRequest, background_tasks: BackgroundTasks,
-                             _user: dict = Depends(require_user)):
+                             _user: dict = Depends(require_perm("data"))):
     p = _get_project(req.project_path)
     cfg = _build_aug_config(req)
     job_id = _new_job()
@@ -464,7 +464,7 @@ def augment_project_endpoint(req: AugmentProjectRequest, background_tasks: Backg
 
 @router.post("/augment/folder")
 def augment_folder_endpoint(req: AugmentFolderRequest, background_tasks: BackgroundTasks,
-                            _user: dict = Depends(require_user)):
+                            _user: dict = Depends(require_perm("data"))):
     if not os.path.isdir(req.folder):
         raise HTTPException(status_code=400, detail="Folder not found.")
 
@@ -538,7 +538,7 @@ class TrainRequest(BaseModel):
 
 
 @router.get("/train/active")
-def get_active_train(_user: dict = Depends(require_user)):
+def get_active_train(_user: dict = Depends(require_perm("train"))):
     """Return the currently running training job, if any."""
     if not _active_train_job:
         return {"active": False}
@@ -548,7 +548,7 @@ def get_active_train(_user: dict = Depends(require_user)):
 
 
 @router.post("/train/cancel")
-def cancel_train(force: bool = False, _user: dict = Depends(require_user)):
+def cancel_train(force: bool = False, _user: dict = Depends(require_perm("train"))):
     """Cancel the active training job.
 
     force=false (default): set stop flag — training stops after the current epoch.
@@ -577,7 +577,7 @@ def cancel_train(force: bool = False, _user: dict = Depends(require_user)):
 
 @router.post("/train")
 def train_endpoint(req: TrainRequest, background_tasks: BackgroundTasks,
-                   _user: dict = Depends(require_user)):
+                   _user: dict = Depends(require_perm("train"))):
     if not os.path.isfile(req.data_yaml):
         raise HTTPException(status_code=400, detail="data_yaml file not found.")
 
@@ -796,7 +796,7 @@ def train_endpoint(req: TrainRequest, background_tasks: BackgroundTasks,
 
 
 @router.get("/train/log/{job_id}")
-def train_log_stream(job_id: str, request: Request, _user: dict = Depends(require_user)):
+def train_log_stream(job_id: str, request: Request, _user: dict = Depends(require_perm("train"))):
     """SSE stream of training log lines for a given job.
 
     Replays full history on every connect so navigating away and back
@@ -829,13 +829,13 @@ def train_log_stream(job_id: str, request: Request, _user: dict = Depends(requir
 # ── Training history ──────────────────────────────────────────────────────────
 
 @router.get("/train/history")
-def get_train_history(_user: dict = Depends(require_user)):
+def get_train_history(_user: dict = Depends(require_perm("train"))):
     """Return all past training runs, newest first."""
     return _load_history()
 
 
 @router.delete("/train/history/{job_id}")
-def delete_train_history_entry(job_id: str, _user: dict = Depends(require_user)):
+def delete_train_history_entry(job_id: str, _user: dict = Depends(require_perm("train"))):
     """Remove a single entry from training history."""
     history = _load_history()
     updated = [e for e in history if e.get("job_id") != job_id]
@@ -860,7 +860,7 @@ class ExportTrtRequest(BaseModel):
 
 
 @router.post("/export-tensorrt")
-def export_tensorrt(req: ExportTrtRequest, _user: dict = Depends(require_user)):
+def export_tensorrt(req: ExportTrtRequest, _user: dict = Depends(require_perm("train"))):
     """Convert a .pt model to a TensorRT .engine saved next to it.
 
     The engine only runs on the same GPU model + TensorRT version it was built

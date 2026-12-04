@@ -60,34 +60,35 @@ def authenticate_user(username: str, password: str) -> Optional[dict]:
     return user
 
 
-def require_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
-    token: Optional[str] = Query(default=None),
-) -> dict:
-    exc = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Invalid or missing token.",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-    # Accept token from Authorization header or ?token= query param (for <img src> URLs)
-    raw = token
-    if not raw and credentials and credentials.scheme.lower() == "bearer":
-        raw = credentials.credentials
-    if not raw:
-        raise exc
+# Permissions a non-admin user can be given (admins always have all of them).
+PERMISSIONS = [
+    "data",               # Annotate, Merge, Augment
+    "train",              # Training + TensorRT conversion
+    "detection_view",     # see services, live view, results
+    "detection_control",  # start/stop services, recording, video controls, counter reset
+    "detection_manage",   # create/edit/delete services, debug, dataset capture, TCP push
+    "recordings",         # Recordings + Debug logs
+    "files",              # Files module (rename, move, delete, download)
+]
 
-    # Try JWT first
+
+def user_from_token(raw: str) -> Optional[dict]:
+    """Resolve a JWT or API token to the current user context, or None if invalid.
+
+    JWT users are re-read from the database on every request, so a role or permission
+    change (or a deleted account) takes effect immediately, not when the token expires.
+    """
     try:
         payload = jwt.decode(raw, _SECRET, algorithms=[_ALGORITHM])
-        username: str = payload.get("sub", "")
-        role: str = payload.get("role", "customer")
-        if not username:
-            raise exc
-        return {"username": username, "role": role}
     except JWTError:
-        pass
+        payload = None
+    if payload is not None:
+        user = get_user(payload.get("sub", ""))
+        if not user:
+            return None
+        perms = list(PERMISSIONS) if user["role"] == "admin" else user["permissions"]
+        return {"username": user["username"], "role": user["role"], "permissions": perms}
 
-    # Fall back to API token
     from app.config import get_config
     record = get_config().validate_token(raw)
     if record:
@@ -97,8 +98,45 @@ def require_user(
             "services": record.get("services", []),
             "permissions": record.get("permissions", ["stream", "results", "control"]),
         }
+    return None
 
-    raise exc
+
+def require_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
+    token: Optional[str] = Query(default=None),
+) -> dict:
+    # Accept token from Authorization header or ?token= query param (for <img src> URLs)
+    raw = token
+    if not raw and credentials and credentials.scheme.lower() == "bearer":
+        raw = credentials.credentials
+    user = user_from_token(raw) if raw else None
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
+def has_perm(user: dict, perm: str) -> bool:
+    role = user.get("role")
+    if role == "admin":
+        return True
+    if role == "api_token":
+        # API tokens only reach detection/counting; their per-service scopes are checked there.
+        return perm in ("detection_view", "detection_control")
+    return perm in user.get("permissions", [])
+
+
+def require_perm(*perms: str):
+    """Dependency: the user needs at least one of `perms`."""
+    def dep(user: dict = Depends(require_user)) -> dict:
+        if not any(has_perm(user, p) for p in perms):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Your account does not have permission for this. Ask an administrator.")
+        return user
+    return dep
 
 
 def require_admin(current_user: dict = Depends(require_user)) -> dict:

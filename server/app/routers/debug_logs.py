@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 
-from app.auth import require_user
+from app.auth import require_user, require_perm
 
 router = APIRouter(prefix="/api/debug-logs", tags=["debug-logs"])
 
@@ -28,7 +28,7 @@ def _is_safe_csv(path: str) -> bool:
 
 
 @router.get("")
-def list_debug_logs(_user: dict = Depends(require_user)):
+def list_debug_logs(_user: dict = Depends(require_perm("recordings"))):
     """Return all .csv debug files found across all debug directories."""
     base_dirs = _collect_dirs()
     seen: set[str] = set()
@@ -63,7 +63,7 @@ def list_debug_logs(_user: dict = Depends(require_user)):
 def download_debug_log(
     path: str = Query(...),
     token: Optional[str] = None,
-    _user: dict = Depends(require_user),
+    _user: dict = Depends(require_perm("recordings")),
 ):
     """Stream a debug CSV file as an attachment download."""
     if not _is_safe_csv(path):
@@ -80,7 +80,7 @@ def download_debug_log(
 @router.delete("")
 def delete_debug_log(
     path: str = Query(...),
-    _user: dict = Depends(require_user),
+    _user: dict = Depends(require_perm("recordings")),
 ):
     """Permanently delete a debug log file."""
     if not _is_safe_csv(path):

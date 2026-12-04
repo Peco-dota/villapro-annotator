@@ -4,8 +4,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   getSystemInfo, getSettings, patchSettings, changePassword,
   getTokens, createToken, revokeToken, getServices,
+  getUsers, createUser, updateUser, deleteUser, type UserAccount,
 } from '../lib/api'
-import { clearToken, getUser } from '../lib/auth'
+import { clearToken, useMe, type Perm } from '../lib/auth'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Spinner } from '../components/ui/Spinner'
@@ -141,6 +142,161 @@ function ServerSettingsSection() {
           {saved && <span className="text-xs text-green-400">Saved!</span>}
         </div>
       </div>
+    </Section>
+  )
+}
+
+// ── Users (admin) ─────────────────────────────────────────────────────────────
+
+const USER_PERMS: { key: Perm; short: string; desc: string }[] = [
+  { key: 'data', short: 'Data', desc: 'Annotate, Merge, Augment' },
+  { key: 'train', short: 'Training', desc: 'train models, convert to TensorRT' },
+  { key: 'detection_view', short: 'Detection – view', desc: 'see services, live view and results' },
+  { key: 'detection_control', short: 'Detection – start / stop', desc: 'services, recording, video controls, counter reset' },
+  { key: 'detection_manage', short: 'Detection – create, edit, delete', desc: 'services, gate line, debug, dataset, TCP' },
+  { key: 'recordings', short: 'Recordings', desc: 'Recordings and Debug logs' },
+  { key: 'files', short: 'Files', desc: 'move, rename, delete, download' },
+]
+const permShort = (k: string) => USER_PERMS.find(p => p.key === k)?.short ?? k
+
+const errMsg = (e: unknown, fallback: string) =>
+  (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? fallback
+
+function PermPicker({ role, perms, onRole, onPerms }: {
+  role: string; perms: string[]; onRole: (r: string) => void; onPerms: (p: string[]) => void
+}) {
+  const toggle = (k: string) => onPerms(perms.includes(k) ? perms.filter(x => x !== k) : [...perms, k])
+  return (
+    <div className="flex flex-col gap-2">
+      <label className="flex flex-col gap-1 text-xs font-medium text-slate-400 uppercase tracking-wider">
+        Role
+        <select value={role} onChange={e => onRole(e.target.value)}
+          className="bg-[#0f172a] border border-[#334155] rounded-lg px-3 py-2 text-sm text-slate-200 max-w-xs normal-case tracking-normal font-normal">
+          <option value="user">User — only the permissions below</option>
+          <option value="admin">Administrator — everything, incl. users and API tokens</option>
+        </select>
+      </label>
+      {role !== 'admin' && (
+        <div className="flex flex-col gap-1">
+          {USER_PERMS.map(p => (
+            <label key={p.key} className="flex items-center gap-2 cursor-pointer select-none">
+              <input type="checkbox" checked={perms.includes(p.key)} onChange={() => toggle(p.key)} className="accent-violet-500" />
+              <span className="text-xs text-slate-300"><span className="font-semibold">{p.short}</span> — {p.desc}</span>
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function UserRow({ u, isMe }: { u: UserAccount; isMe: boolean }) {
+  const qc = useQueryClient()
+  const [editing, setEditing] = useState(false)
+  const [role, setRole] = useState(u.role === 'admin' ? 'admin' : 'user')
+  const [perms, setPerms] = useState<string[]>(u.permissions)
+  const [err, setErr] = useState('')
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['users'] }); qc.invalidateQueries({ queryKey: ['me'] }) }
+
+  const saveMut = useMutation({
+    mutationFn: () => updateUser(u.username, { role, permissions: perms }),
+    onSuccess: () => { setEditing(false); setErr(''); refresh() },
+    onError: e => setErr(errMsg(e, 'Failed to save.')),
+  })
+  const pwMut = useMutation({
+    mutationFn: (password: string) => updateUser(u.username, { password }),
+    onSuccess: () => { setErr(''); alert(`Password for "${u.username}" changed.`) },
+    onError: e => setErr(errMsg(e, 'Failed to change password.')),
+  })
+  const delMut = useMutation({
+    mutationFn: () => deleteUser(u.username),
+    onSuccess: refresh,
+    onError: e => setErr(errMsg(e, 'Failed to delete.')),
+  })
+  const resetPw = () => {
+    const p = prompt(`New password for "${u.username}" (at least 6 characters):`)
+    if (p) pwMut.mutate(p)
+  }
+
+  return (
+    <div className="px-4 py-3 bg-[#0f172a] border border-[#1e293b] rounded-lg">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm text-slate-200">{u.username}{isMe && <span className="text-xs text-slate-500"> (you)</span>}</p>
+          <div className="flex flex-wrap gap-1 mt-1.5">
+            {u.role === 'admin'
+              ? <span className="px-1.5 py-0.5 rounded text-[10px] bg-amber-900/40 text-amber-300 border border-amber-700/40">administrator</span>
+              : u.permissions.length === 0
+                ? <span className="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-slate-500 border border-slate-700">no access</span>
+                : u.permissions.map(p => (
+                    <span key={p} className="px-1.5 py-0.5 rounded text-[10px] bg-violet-900/40 text-violet-300 border border-violet-700/40">{permShort(p)}</span>
+                  ))}
+          </div>
+        </div>
+        <div className="flex gap-1.5 shrink-0">
+          <Button size="sm" variant="ghost" onClick={() => setEditing(v => !v)}>{editing ? 'Close' : 'Edit'}</Button>
+          <Button size="sm" variant="ghost" onClick={resetPw}>Password</Button>
+          {!isMe && (
+            <Button size="sm" variant="danger"
+              onClick={() => { if (confirm(`Delete user "${u.username}"?`)) delMut.mutate() }}>Delete</Button>
+          )}
+        </div>
+      </div>
+      {editing && (
+        <div className="mt-3 pt-3 border-t border-[#1e293b] flex flex-col gap-3">
+          <PermPicker role={role} perms={perms} onRole={setRole} onPerms={setPerms} />
+          <Button variant="primary" size="sm" className="self-start" onClick={() => saveMut.mutate()} disabled={saveMut.isPending}>
+            {saveMut.isPending ? <Spinner size={12} /> : null}
+            Save
+          </Button>
+        </div>
+      )}
+      {err && <p className="text-xs text-red-400 mt-2">{err}</p>}
+    </div>
+  )
+}
+
+function UsersSection({ me }: { me: string }) {
+  const qc = useQueryClient()
+  const { data: users = [], isLoading } = useQuery<UserAccount[]>({ queryKey: ['users'], queryFn: getUsers })
+  const blank = { username: '', password: '', role: 'user', permissions: ['detection_view'] as string[] }
+  const [form, setForm] = useState(blank)
+  const [err, setErr] = useState('')
+  const [ok, setOk] = useState('')
+
+  const createMut = useMutation({
+    mutationFn: () => createUser(form),
+    onSuccess: () => {
+      setOk(`User "${form.username}" created.`); setErr(''); setForm(blank)
+      qc.invalidateQueries({ queryKey: ['users'] })
+      setTimeout(() => setOk(''), 3000)
+    },
+    onError: e => setErr(errMsg(e, 'Failed to create user.')),
+  })
+
+  return (
+    <Section title="Users" icon="👥">
+      <div className="flex flex-col gap-3 mb-5 max-w-md">
+        <Input label="Username" placeholder="e.g. operator" value={form.username} autoComplete="off"
+          onChange={e => setForm(f => ({ ...f, username: e.target.value }))} />
+        <Input label="Password (at least 6 characters)" type="password" value={form.password} autoComplete="new-password"
+          onChange={e => setForm(f => ({ ...f, password: e.target.value }))} />
+        <PermPicker role={form.role} perms={form.permissions}
+          onRole={role => setForm(f => ({ ...f, role }))}
+          onPerms={permissions => setForm(f => ({ ...f, permissions }))} />
+        {err && <p className="text-xs text-red-400">{err}</p>}
+        {ok && <p className="text-xs text-green-400">{ok}</p>}
+        <Button variant="primary" className="self-start" onClick={() => createMut.mutate()}
+          disabled={createMut.isPending || !form.username.trim() || form.password.length < 6}>
+          {createMut.isPending ? <Spinner size={12} /> : null}
+          Create User
+        </Button>
+      </div>
+      {isLoading ? <Spinner /> : (
+        <div className="flex flex-col gap-2">
+          {users.map(u => <UserRow key={u.username} u={u} isMe={u.username === me} />)}
+        </div>
+      )}
     </Section>
   )
 }
@@ -290,7 +446,8 @@ function ApiTokensSection() {
 
 export function SettingsPage() {
   const nav = useNavigate()
-  const user = getUser()
+  const user = useMe()
+  const isAdmin = user?.role === 'admin'
   const { data: info } = useQuery({ queryKey: ['sysinfo'], queryFn: getSystemInfo })
   const logout = () => { clearToken(); nav('/login') }
 
@@ -322,8 +479,11 @@ export function SettingsPage() {
           <nav className="flex flex-col gap-1">
             {[
               { label: 'Account', icon: '👤' },
-              { label: 'Server', icon: '⚙' },
-              { label: 'API Tokens', icon: '🔐' },
+              ...(isAdmin ? [
+                { label: 'Users', icon: '👥' },
+                { label: 'Server', icon: '⚙' },
+                { label: 'API Tokens', icon: '🔐' },
+              ] : []),
             ].map(item => (
               <a
                 key={item.label}
@@ -348,8 +508,13 @@ export function SettingsPage() {
         <main className="flex-1 overflow-y-auto p-8">
           <div className="max-w-2xl mx-auto flex flex-col gap-6">
             <div id="account"><ChangePasswordSection /></div>
-            <div id="server"><ServerSettingsSection /></div>
-            <div id="api-tokens"><ApiTokensSection /></div>
+            {isAdmin && (
+              <>
+                <div id="users"><UsersSection me={user?.username ?? ''} /></div>
+                <div id="server"><ServerSettingsSection /></div>
+                <div id="api-tokens"><ApiTokensSection /></div>
+              </>
+            )}
           </div>
         </main>
       </div>

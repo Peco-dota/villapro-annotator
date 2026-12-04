@@ -20,7 +20,7 @@ export function LoginPage() {
     try {
       const data = await login(username.trim(), password)
       setToken(data.access_token)
-      setUser({ username: data.username, role: data.role })
+      setUser({ username: data.username, role: data.role, permissions: data.permissions })
       navigate('/')
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { detail?: string } } }).response?.data?.detail

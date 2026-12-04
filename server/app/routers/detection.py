@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse, Response
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from app.auth import require_user, require_admin, check_service_access
+from app.auth import require_user, require_admin, check_service_access, require_perm
 from app.detection_service import (
     get_registry, ServiceConfig,
     STATE_STOPPED, STATE_LOADING, STATE_RUNNING, STATE_ERROR,
@@ -171,7 +171,7 @@ def _require_service_access(user: dict, name: str, permission: str):
 
 
 @router.get("/services")
-def list_services(user: dict = Depends(require_user)):
+def list_services(user: dict = Depends(require_perm("detection_view"))):
     reg = get_registry()
     configs = reg.get_configs()
     if user.get("role") == "api_token":
@@ -182,7 +182,7 @@ def list_services(user: dict = Depends(require_user)):
 
 
 @router.get("/services/{name}")
-def get_service(name: str, user: dict = Depends(require_user)):
+def get_service(name: str, user: dict = Depends(require_perm("detection_view"))):
     _require_service_access(user, name, "results")
     reg = get_registry()
     cfg = reg.get_config(name)
@@ -192,7 +192,7 @@ def get_service(name: str, user: dict = Depends(require_user)):
 
 
 @router.post("/services", status_code=201)
-def create_or_update_service(req: ServiceConfigIn, _user: dict = Depends(require_admin)):
+def create_or_update_service(req: ServiceConfigIn, _user: dict = Depends(require_perm("detection_manage"))):
     cfg = ServiceConfig(
         name=req.name,
         model_path=req.model_path,
@@ -255,7 +255,7 @@ class DuplicateRequest(BaseModel):
 
 
 @router.post("/services/{name}/duplicate", status_code=201)
-def duplicate_service(name: str, req: DuplicateRequest, _user: dict = Depends(require_admin)):
+def duplicate_service(name: str, req: DuplicateRequest, _user: dict = Depends(require_perm("detection_manage"))):
     reg = get_registry()
     cfg = reg.get_config(name)
     if cfg is None:
@@ -271,7 +271,7 @@ def duplicate_service(name: str, req: DuplicateRequest, _user: dict = Depends(re
 
 
 @router.delete("/services/{name}")
-def delete_service(name: str, _user: dict = Depends(require_admin)):
+def delete_service(name: str, _user: dict = Depends(require_perm("detection_manage"))):
     reg = get_registry()
     if reg.get_config(name) is None:
         raise HTTPException(status_code=404, detail=f"Service '{name}' not found.")
@@ -314,7 +314,7 @@ def get_cache_frame(name: str, frame_id: str, token: str = ""):
 # ── Start / stop ──────────────────────────────────────────────────────────────
 
 @router.post("/services/{name}/start")
-def start_service(name: str, user: dict = Depends(require_user)):
+def start_service(name: str, user: dict = Depends(require_perm("detection_control"))):
     _require_service_access(user, name, "control")
     reg = get_registry()
     # Clear stale results from the previous run so the receiver shows a fresh feed
@@ -330,7 +330,7 @@ def start_service(name: str, user: dict = Depends(require_user)):
 
 
 @router.post("/services/{name}/stop")
-def stop_service(name: str, user: dict = Depends(require_user)):
+def stop_service(name: str, user: dict = Depends(require_perm("detection_control"))):
     _require_service_access(user, name, "control")
     reg = get_registry()
     if reg.get_config(name) is None:
@@ -340,7 +340,7 @@ def stop_service(name: str, user: dict = Depends(require_user)):
 
 
 @router.post("/services/{name}/restart")
-def restart_service(name: str, user: dict = Depends(require_user)):
+def restart_service(name: str, user: dict = Depends(require_perm("detection_control"))):
     _require_service_access(user, name, "control")
     reg = get_registry()
 
@@ -356,7 +356,7 @@ def restart_service(name: str, user: dict = Depends(require_user)):
 # ── Service status & log ──────────────────────────────────────────────────────
 
 @router.get("/services/{name}/status")
-def get_service_status(name: str, user: dict = Depends(require_user)):
+def get_service_status(name: str, user: dict = Depends(require_perm("detection_view"))):
     _require_service_access(user, name, "results")
     reg = get_registry()
     cfg = reg.get_config(name)
@@ -378,7 +378,7 @@ def get_service_status(name: str, user: dict = Depends(require_user)):
 
 
 @router.get("/services/{name}/result")
-def get_service_result(name: str, user: dict = Depends(require_user)):
+def get_service_result(name: str, user: dict = Depends(require_perm("detection_view"))):
     """Return the last detection result for this service (same payload as SSE/TCP push)."""
     _require_service_access(user, name, "results")
     reg = get_registry()
@@ -391,7 +391,7 @@ def get_service_result(name: str, user: dict = Depends(require_user)):
 
 
 @router.get("/services/{name}/log")
-def get_service_log(name: str, user: dict = Depends(require_user)):
+def get_service_log(name: str, user: dict = Depends(require_perm("detection_view"))):
     _require_service_access(user, name, "results")
     reg = get_registry()
     svc = reg.get_service(name)
@@ -404,7 +404,7 @@ def get_service_log(name: str, user: dict = Depends(require_user)):
 
 @router.post("/services/{name}/recording/start")
 def start_recording(name: str, record_dir: Optional[str] = None,
-                    user: dict = Depends(require_user)):
+                    user: dict = Depends(require_perm("detection_control"))):
     _require_service_access(user, name, "control")
     svc = get_registry().get_service(name)
     if svc is None:
@@ -416,7 +416,7 @@ def start_recording(name: str, record_dir: Optional[str] = None,
 
 
 @router.post("/services/{name}/recording/stop")
-def stop_recording(name: str, user: dict = Depends(require_user)):
+def stop_recording(name: str, user: dict = Depends(require_perm("detection_control"))):
     _require_service_access(user, name, "control")
     svc = get_registry().get_service(name)
     if svc is None:
@@ -429,7 +429,7 @@ def stop_recording(name: str, user: dict = Depends(require_user)):
 
 @router.post("/services/{name}/debug/start")
 def start_debug(name: str, path: Optional[str] = None,
-                _user: dict = Depends(require_admin)):
+                _user: dict = Depends(require_perm("detection_manage"))):
     svc = get_registry().get_service(name)
     if svc is None:
         raise HTTPException(status_code=404, detail=f"Service '{name}' not found in registry. Make sure it is running.")
@@ -453,7 +453,7 @@ def start_debug(name: str, path: Optional[str] = None,
 
 
 @router.post("/services/{name}/debug/stop")
-def stop_debug(name: str, _user: dict = Depends(require_admin)):
+def stop_debug(name: str, _user: dict = Depends(require_perm("detection_manage"))):
     svc = get_registry().get_service(name)
     if svc is None:
         raise HTTPException(status_code=404, detail=f"Service '{name}' not found in registry.")
@@ -470,7 +470,7 @@ def stop_debug(name: str, _user: dict = Depends(require_admin)):
 # ── Video controls ────────────────────────────────────────────────────────────
 
 @router.post("/services/{name}/video/pause")
-def toggle_pause(name: str, user: dict = Depends(require_user)):
+def toggle_pause(name: str, user: dict = Depends(require_perm("detection_control"))):
     _require_service_access(user, name, "control")
     svc = get_registry().get_service(name)
     if svc is None:
@@ -480,7 +480,7 @@ def toggle_pause(name: str, user: dict = Depends(require_user)):
 
 
 @router.post("/services/{name}/video/speed")
-def set_speed(name: str, speed: float, user: dict = Depends(require_user)):
+def set_speed(name: str, speed: float, user: dict = Depends(require_perm("detection_control"))):
     _require_service_access(user, name, "control")
     svc = get_registry().get_service(name)
     if svc is None:
@@ -491,7 +491,7 @@ def set_speed(name: str, speed: float, user: dict = Depends(require_user)):
 
 @router.post("/services/{name}/video/seek")
 def seek_video(name: str, ms: Optional[float] = None,
-               delta: Optional[float] = None, user: dict = Depends(require_user)):
+               delta: Optional[float] = None, user: dict = Depends(require_perm("detection_control"))):
     _require_service_access(user, name, "control")
     svc = get_registry().get_service(name)
     if svc is None:
@@ -506,7 +506,7 @@ def seek_video(name: str, ms: Optional[float] = None,
 
 
 @router.post("/services/{name}/video/step")
-def step_frame(name: str, user: dict = Depends(require_user)):
+def step_frame(name: str, user: dict = Depends(require_perm("detection_control"))):
     _require_service_access(user, name, "control")
     svc = get_registry().get_service(name)
     if svc is None:
@@ -516,7 +516,7 @@ def step_frame(name: str, user: dict = Depends(require_user)):
 
 
 @router.post("/services/{name}/video/reverse")
-def toggle_reverse(name: str, user: dict = Depends(require_user)):
+def toggle_reverse(name: str, user: dict = Depends(require_perm("detection_control"))):
     _require_service_access(user, name, "control")
     svc = get_registry().get_service(name)
     if svc is None:
@@ -526,7 +526,7 @@ def toggle_reverse(name: str, user: dict = Depends(require_user)):
 
 
 @router.get("/services/{name}/video/state")
-def get_video_state(name: str, user: dict = Depends(require_user)):
+def get_video_state(name: str, user: dict = Depends(require_perm("detection_view"))):
     _require_service_access(user, name, "results")
     svc = get_registry().get_service(name)
     if svc is None:
@@ -538,7 +538,7 @@ def get_video_state(name: str, user: dict = Depends(require_user)):
 # ── Preview frame (JPEG snapshot) ────────────────────────────────────────────
 
 @router.post("/services/{name}/preview/start")
-def start_preview(name: str, user: dict = Depends(require_user)):
+def start_preview(name: str, user: dict = Depends(require_perm("detection_view"))):
     _require_service_access(user, name, "stream")
     svc = get_registry().get_service(name)
     if svc is None:
@@ -550,7 +550,7 @@ def start_preview(name: str, user: dict = Depends(require_user)):
 
 
 @router.post("/services/{name}/preview/stop")
-def stop_preview(name: str, user: dict = Depends(require_user)):
+def stop_preview(name: str, user: dict = Depends(require_perm("detection_view"))):
     _require_service_access(user, name, "stream")
     svc = get_registry().get_service(name)
     if svc is None:
@@ -560,7 +560,7 @@ def stop_preview(name: str, user: dict = Depends(require_user)):
 
 
 @router.get("/services/{name}/preview/frame")
-def get_preview_frame(name: str, token: Optional[str] = None, user: dict = Depends(require_user)):
+def get_preview_frame(name: str, token: Optional[str] = None, user: dict = Depends(require_perm("detection_view"))):
     """Return latest annotated frame as a JPEG image."""
     _require_service_access(user, name, "stream")
     svc = get_registry().get_service(name)
@@ -578,7 +578,7 @@ def get_preview_frame(name: str, token: Optional[str] = None, user: dict = Depen
 
 @router.get("/services/{name}/preview/mjpeg")
 async def mjpeg_stream(request: Request, name: str, token: Optional[str] = None,
-                       user: dict = Depends(require_user)):
+                       user: dict = Depends(require_perm("detection_view"))):
     """Stream annotated frames as MJPEG."""
     _require_service_access(user, name, "stream")
     svc = get_registry().get_service(name)
@@ -618,7 +618,7 @@ async def mjpeg_stream(request: Request, name: str, token: Optional[str] = None,
 
 @router.post("/services/{name}/dataset/start")
 def start_dataset(name: str, dataset_dir: Optional[str] = None,
-                  interval: Optional[int] = None, _user: dict = Depends(require_admin)):
+                  interval: Optional[int] = None, _user: dict = Depends(require_perm("detection_manage"))):
     svc = get_registry().get_service(name)
     cfg = get_registry().get_config(name)
     if svc is None or cfg is None:
@@ -631,7 +631,7 @@ def start_dataset(name: str, dataset_dir: Optional[str] = None,
 
 
 @router.post("/services/{name}/dataset/stop")
-def stop_dataset(name: str, _user: dict = Depends(require_admin)):
+def stop_dataset(name: str, _user: dict = Depends(require_perm("detection_manage"))):
     svc = get_registry().get_service(name)
     if svc is None:
         raise HTTPException(status_code=404, detail="Service not running.")
@@ -651,7 +651,7 @@ class TcpPushStartRequest(BaseModel):
 
 @router.post("/services/{name}/tcp/start")
 def start_tcp_push(name: str, req: TcpPushStartRequest,
-                   _user: dict = Depends(require_admin)):
+                   _user: dict = Depends(require_perm("detection_manage"))):
     reg = get_registry()
     cfg = reg.get_config(name)
     if cfg is None:
@@ -679,13 +679,13 @@ def start_tcp_push(name: str, req: TcpPushStartRequest,
 
 
 @router.post("/services/{name}/tcp/stop")
-def stop_tcp_push(name: str, _user: dict = Depends(require_admin)):
+def stop_tcp_push(name: str, _user: dict = Depends(require_perm("detection_manage"))):
     get_tcp_registry().stop(name)
     return {"tcp_push": False}
 
 
 @router.get("/tcp/status")
-def tcp_status(_user: dict = Depends(require_user)):
+def tcp_status(_user: dict = Depends(require_perm("detection_view"))):
     return get_tcp_registry().get_status()
 
 
@@ -699,25 +699,14 @@ async def sse_stream(name: str, request: Request,
     Authentication: pass JWT as ?token=<value> query param
     (Authorization header doesn't work well with EventSource in browsers).
     """
-    from app.auth import _SECRET, _ALGORITHM, check_service_access
-    from jose import JWTError, jwt as _jwt
-    from app.config import get_config
+    from app.auth import user_from_token, has_perm
     if not token:
         raise HTTPException(status_code=401, detail="Missing token.")
-    user_ctx: dict = {}
-    try:
-        payload = _jwt.decode(token, _SECRET, algorithms=[_ALGORITHM])
-        user_ctx = {"username": payload.get("sub", ""), "role": payload.get("role", "customer")}
-    except JWTError:
-        record = get_config().validate_token(token)
-        if not record:
-            raise HTTPException(status_code=401, detail="Invalid token.")
-        user_ctx = {
-            "username": record["label"],
-            "role": "api_token",
-            "services": record.get("services", []),
-            "permissions": record.get("permissions", ["stream", "results", "control"]),
-        }
+    user_ctx = user_from_token(token)
+    if not user_ctx:
+        raise HTTPException(status_code=401, detail="Invalid token.")
+    if not has_perm(user_ctx, "detection_view"):
+        raise HTTPException(status_code=403, detail="Your account does not have permission for this.")
     if not check_service_access(user_ctx, name, "stream"):
         raise HTTPException(status_code=403, detail=f"Token not authorized for 'stream' on service '{name}'.")
 
@@ -760,9 +749,7 @@ async def ndjson_stream(name: str, request: Request, token: Optional[str] = None
     Keepalive: empty lines are sent every 5 s when there are no results.
     Content-Type: application/x-ndjson
     """
-    from app.auth import _SECRET, _ALGORITHM, check_service_access
-    from jose import JWTError, jwt as _jwt
-    from app.config import get_config
+    from app.auth import user_from_token, has_perm
 
     # Also accept token from Authorization header for clients that can set headers
     if not token:
@@ -772,20 +759,11 @@ async def ndjson_stream(name: str, request: Request, token: Optional[str] = None
     if not token:
         raise HTTPException(status_code=401, detail="Missing token.")
 
-    user_ctx: dict = {}
-    try:
-        jwt_payload = _jwt.decode(token, _SECRET, algorithms=[_ALGORITHM])
-        user_ctx = {"username": jwt_payload.get("sub", ""), "role": jwt_payload.get("role", "customer")}
-    except JWTError:
-        record = get_config().validate_token(token)
-        if not record:
-            raise HTTPException(status_code=401, detail="Invalid token.")
-        user_ctx = {
-            "username": record["label"],
-            "role": "api_token",
-            "services": record.get("services", []),
-            "permissions": record.get("permissions", ["stream", "results", "control"]),
-        }
+    user_ctx = user_from_token(token)
+    if not user_ctx:
+        raise HTTPException(status_code=401, detail="Invalid token.")
+    if not has_perm(user_ctx, "detection_view"):
+        raise HTTPException(status_code=403, detail="Your account does not have permission for this.")
     if not check_service_access(user_ctx, name, "stream"):
         raise HTTPException(status_code=403, detail=f"Token not authorized for 'stream' on service '{name}'.")
 
@@ -834,20 +812,20 @@ async def receive_result(request: Request):
 
 
 @router.get("/results/all")
-def get_all_results(_user: dict = Depends(require_user)):
+def get_all_results(_user: dict = Depends(require_perm("detection_view"))):
     """Return last N results per service (from in-memory buffer)."""
     return _result_buffer
 
 
 @router.delete("/results/all")
-def clear_all_results(_user: dict = Depends(require_user)):
+def clear_all_results(_user: dict = Depends(require_perm("detection_control"))):
     """Clear the in-memory result buffer for all services."""
     _result_buffer.clear()
     return {"cleared": True}
 
 
 @router.delete("/results/{name}")
-def clear_service_results(name: str, _user: dict = Depends(require_user)):
+def clear_service_results(name: str, _user: dict = Depends(require_perm("detection_control"))):
     """Clear the in-memory result buffer for a single service."""
     _result_buffer.pop(name, None)
     return {"cleared": name}

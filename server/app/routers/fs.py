@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app.auth import require_user
+from app.auth import require_user, require_perm
 
 router = APIRouter(prefix="/api/fs", tags=["filesystem"])
 
@@ -149,7 +149,7 @@ def mkdir(req: MkdirRequest, _user: dict = Depends(require_user)):
 async def upload_file(
     file: UploadFile = File(...),
     dest: str = Query(..., description="Destination directory on the server"),
-    _user: dict = Depends(require_user),
+    _user: dict = Depends(require_perm("data", "train", "detection_manage", "files")),
 ):
     """Upload a file from the client to a server directory.
 
@@ -201,7 +201,7 @@ class MoveRequest(BaseModel):
 
 
 @router.post("/move")
-def move_path(req: MoveRequest, _user: dict = Depends(require_user)):
+def move_path(req: MoveRequest, _user: dict = Depends(require_perm("files"))):
     """Move or rename a file or directory. `dest` may be a directory (item is moved inside) or a full target path."""
     src = os.path.realpath(os.path.abspath(req.src))
     if not os.path.exists(src):
@@ -230,7 +230,7 @@ class DeleteRequest(BaseModel):
 
 
 @router.delete("/delete")
-def delete_path(req: DeleteRequest, _user: dict = Depends(require_user)):
+def delete_path(req: DeleteRequest, _user: dict = Depends(require_perm("files"))):
     """Delete a file or directory. Pass recursive=true to delete non-empty directories."""
     real_path = os.path.realpath(os.path.abspath(req.path))
     if not os.path.exists(real_path):
@@ -251,7 +251,7 @@ def delete_path(req: DeleteRequest, _user: dict = Depends(require_user)):
 
 
 @router.get("/download")
-def download_file(path: str, _user: dict = Depends(require_user)):
+def download_file(path: str, _user: dict = Depends(require_perm("files"))):
     """Serve a file as a download."""
     real_path = os.path.realpath(os.path.abspath(path))
     if not os.path.isfile(real_path):
