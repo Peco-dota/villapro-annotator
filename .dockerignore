@@ -24,3 +24,6 @@ old_app/
 # Runtime data (models, recordings, users DB) — mounted as a volume, never baked in
 villapro-data/
 .env
+
+# Tests — not part of any image
+tests/

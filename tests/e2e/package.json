@@ -1,0 +1,8 @@
+{
+  "name": "visionq-e2e",
+  "private": true,
+  "description": "Browser tests for VisionQ (not shipped). See tests/README.md.",
+  "dependencies": {
+    "puppeteer-core": "^24.0.0"
+  }
+}

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from app.auth import require_user, require_perm
+from app.auth import check_service_access, require_perm
 from app.counting_service import (
     get_counting_registry, CountingConfig,
     STATE_RUNNING,
@@ -83,18 +83,31 @@ class CountingConfigIn(BaseModel):
     output_port: int = 0
 
 
+def _token_can(user: dict, name: str, permission: str) -> bool:
+    """API-token scope for a counter: allowed via the counter's own name or its source service."""
+    cfg = get_counting_registry().get_config(name)
+    return check_service_access(user, name, permission) or bool(
+        cfg and check_service_access(user, cfg.source_service, permission))
+
+
+def _require_access(user: dict, name: str, permission: str):
+    if not _token_can(user, name, permission):
+        raise HTTPException(status_code=403, detail=f"Token not authorized for '{permission}' on counter '{name}'.")
+
+
 @router.get("/services")
-def list_services(_user: dict = Depends(require_perm("detection_view"))):
+def list_services(user: dict = Depends(require_perm("detection_view"))):
     reg = get_counting_registry()
-    return [_cfg_to_dict(c, reg) for c in reg.get_configs()]
+    return [_cfg_to_dict(c, reg) for c in reg.get_configs() if _token_can(user, c.name, "results")]
 
 
 @router.get("/services/{name}")
-def get_service(name: str, _user: dict = Depends(require_perm("detection_view"))):
+def get_service(name: str, user: dict = Depends(require_perm("detection_view"))):
     reg = get_counting_registry()
     cfg = reg.get_config(name)
     if cfg is None:
         raise HTTPException(status_code=404, detail=f"Counter '{name}' not found.")
+    _require_access(user, name, "results")
     return _cfg_to_dict(cfg, reg)
 
 
@@ -131,7 +144,8 @@ def delete_service(name: str, _user: dict = Depends(require_perm("detection_mana
 # ── Start / stop ──────────────────────────────────────────────────────────────
 
 @router.post("/services/{name}/start")
-def start_service(name: str, _user: dict = Depends(require_perm("detection_control"))):
+def start_service(name: str, user: dict = Depends(require_perm("detection_control"))):
+    _require_access(user, name, "control")
     reg = get_counting_registry()
     _counting_result_buffer.pop(name, None)
     err = reg.start(name)
@@ -141,10 +155,11 @@ def start_service(name: str, _user: dict = Depends(require_perm("detection_contr
 
 
 @router.post("/services/{name}/stop")
-def stop_service(name: str, _user: dict = Depends(require_perm("detection_control"))):
+def stop_service(name: str, user: dict = Depends(require_perm("detection_control"))):
     reg = get_counting_registry()
     if reg.get_config(name) is None:
         raise HTTPException(status_code=404, detail=f"Counter '{name}' not found.")
+    _require_access(user, name, "control")
     reg.stop(name)
     return {"stopped": name, "state": reg.get_state(name)}
 
@@ -152,11 +167,12 @@ def stop_service(name: str, _user: dict = Depends(require_perm("detection_contro
 # ── Status ────────────────────────────────────────────────────────────────────
 
 @router.get("/services/{name}/status")
-def get_service_status(name: str, _user: dict = Depends(require_perm("detection_view"))):
+def get_service_status(name: str, user: dict = Depends(require_perm("detection_view"))):
     reg = get_counting_registry()
     cfg = reg.get_config(name)
     if cfg is None:
         raise HTTPException(status_code=404, detail=f"Counter '{name}' not found.")
+    _require_access(user, name, "results")
     svc = reg.get_service(name)
     return {
         "name": name,
@@ -169,11 +185,12 @@ def get_service_status(name: str, _user: dict = Depends(require_perm("detection_
 
 
 @router.get("/services/{name}/result")
-def get_service_result(name: str, _user: dict = Depends(require_perm("detection_view"))):
+def get_service_result(name: str, user: dict = Depends(require_perm("detection_view"))):
     """Return the last counting result for this counter (same payload as SSE/TCP push)."""
     reg = get_counting_registry()
     if reg.get_config(name) is None:
         raise HTTPException(status_code=404, detail=f"Counter '{name}' not found.")
+    _require_access(user, name, "results")
     buf = _counting_result_buffer.get(name)
     if buf:
         return buf[0]
@@ -184,7 +201,8 @@ def get_service_result(name: str, _user: dict = Depends(require_perm("detection_
 # ── Reset ─────────────────────────────────────────────────────────────────────
 
 @router.post("/services/{name}/reset")
-def reset_counts(name: str, _user: dict = Depends(require_perm("detection_control"))):
+def reset_counts(name: str, user: dict = Depends(require_perm("detection_control"))):
+    _require_access(user, name, "control")
     reg = get_counting_registry()
     svc = reg.get_service(name)
     if svc is None:
@@ -211,6 +229,7 @@ async def sse_stream(name: str, request: Request, token: Optional[str] = None):
     reg = get_counting_registry()
     if reg.get_config(name) is None:
         raise HTTPException(status_code=404, detail=f"Counter '{name}' not found.")
+    _require_access(user, name, "stream")
 
     q: asyncio.Queue = asyncio.Queue(maxsize=50)
     _counting_sse_queues.setdefault(name, []).append(q)
@@ -237,9 +256,9 @@ async def sse_stream(name: str, request: Request, token: Optional[str] = None):
 # ── Result buffer (polling fallback) ─────────────────────────────────────────
 
 @router.get("/results/all")
-def get_all_results(_user: dict = Depends(require_perm("detection_view"))):
-    """Return the last 100 counting events per counter (polling fallback)."""
-    return {k: list(v) for k, v in _counting_result_buffer.items()}
+def get_all_results(user: dict = Depends(require_perm("detection_view"))):
+    """Return the last 100 counting events per counter (polling fallback). API tokens: only their counters."""
+    return {k: list(v) for k, v in _counting_result_buffer.items() if _token_can(user, k, "results")}
 
 
 # ── TCP push management ───────────────────────────────────────────────────────

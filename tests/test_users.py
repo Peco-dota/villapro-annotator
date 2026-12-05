@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 os.environ["VISIONQ_DATA"] = tempfile.mkdtemp()
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "server"))
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -51,7 +51,7 @@ assert c.get("/api/detection/services", headers=O).status_code == 200
 assert c.post("/api/detection/services/x/start", headers=O).status_code == 403      # needs control
 assert c.get("/api/datasets/train/history", headers=O).status_code == 403            # needs train
 assert c.request("DELETE", "/api/fs/delete", headers=O, json={"path": "/tmp/x"}).status_code == 403  # needs files
-assert c.get("/api/fs/browse", headers=O, params={"path": "/"}).status_code == 200   # pickers work for all
+assert c.get("/api/fs/browse", headers=O, params={"path": "/"}).status_code == 403   # picker only for modules that use it
 assert c.get("/api/auth/users", headers=O).status_code == 403                        # admin only
 assert c.get(f"/api/detection/services/x/stream?token={O['Authorization'][7:]}").status_code == 404  # auth ok, no service
 

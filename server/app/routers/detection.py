@@ -812,21 +812,23 @@ async def receive_result(request: Request):
 
 
 @router.get("/results/all")
-def get_all_results(_user: dict = Depends(require_perm("detection_view"))):
-    """Return last N results per service (from in-memory buffer)."""
-    return _result_buffer
+def get_all_results(user: dict = Depends(require_perm("detection_view"))):
+    """Return last N results per service (from in-memory buffer). API tokens see only their services."""
+    return {k: v for k, v in _result_buffer.items() if check_service_access(user, k, "results")}
 
 
 @router.delete("/results/all")
-def clear_all_results(_user: dict = Depends(require_perm("detection_control"))):
-    """Clear the in-memory result buffer for all services."""
-    _result_buffer.clear()
+def clear_all_results(user: dict = Depends(require_perm("detection_control"))):
+    """Clear the in-memory result buffer for all services (API tokens: only their services)."""
+    for k in [k for k in _result_buffer if check_service_access(user, k, "control")]:
+        _result_buffer.pop(k, None)
     return {"cleared": True}
 
 
 @router.delete("/results/{name}")
-def clear_service_results(name: str, _user: dict = Depends(require_perm("detection_control"))):
+def clear_service_results(name: str, user: dict = Depends(require_perm("detection_control"))):
     """Clear the in-memory result buffer for a single service."""
+    _require_service_access(user, name, "control")
     _result_buffer.pop(name, None)
     return {"cleared": name}
 

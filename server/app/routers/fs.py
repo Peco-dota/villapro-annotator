@@ -6,13 +6,16 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app.auth import require_user, require_perm
+from app.auth import require_perm
+
+# Modules that use the file picker (browse, new folder, upload). API tokens never qualify.
+_PICKER = require_perm("data", "train", "detection_manage", "files")
 
 router = APIRouter(prefix="/api/fs", tags=["filesystem"])
 
 
 @router.get("/home")
-def get_home(_user: dict = Depends(require_user)):
+def get_home(_user: dict = Depends(_PICKER)):
     """Return the server's home directory — a safe starting point for the file picker."""
     return {"home": os.path.expanduser("~")}
 
@@ -54,7 +57,7 @@ def _video_duration(path: str) -> float | None:
 def browse(
     path: str = "/",
     filter: str = "any",
-    _user: dict = Depends(require_user),
+    _user: dict = Depends(_PICKER),
 ):
     """
     Browse a directory on the server filesystem.
@@ -127,7 +130,7 @@ class MkdirRequest(BaseModel):
 
 
 @router.post("/mkdir", status_code=201)
-def mkdir(req: MkdirRequest, _user: dict = Depends(require_user)):
+def mkdir(req: MkdirRequest, _user: dict = Depends(_PICKER)):
     """Create a new directory inside `parent`."""
     name = req.name.strip()
     if not name or "/" in name or "\\" in name or name in (".", ".."):
@@ -149,7 +152,7 @@ def mkdir(req: MkdirRequest, _user: dict = Depends(require_user)):
 async def upload_file(
     file: UploadFile = File(...),
     dest: str = Query(..., description="Destination directory on the server"),
-    _user: dict = Depends(require_perm("data", "train", "detection_manage", "files")),
+    _user: dict = Depends(_PICKER),
 ):
     """Upload a file from the client to a server directory.
 
