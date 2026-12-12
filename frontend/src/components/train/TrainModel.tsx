@@ -13,7 +13,7 @@ const STORAGE_KEY = 'visionq_train_job'
 
 // ponytail: job state lives in the component — navigating away mid-export loses the
 // spinner, but the export still finishes and the history row picks it up on refetch.
-function ExportTrtButton({ modelPath, compact = false }: { modelPath: string; compact?: boolean }) {
+export function ExportTrtButton({ modelPath, compact = false }: { modelPath: string; compact?: boolean }) {
   const qc = useQueryClient()
   const [jobId, setJobId] = useState<string | null>(null)
   const [err, setErr] = useState('')
@@ -22,7 +22,9 @@ function ExportTrtButton({ modelPath, compact = false }: { modelPath: string; co
   const { data: sys } = useQuery({ queryKey: ['sysinfo'], queryFn: getSystemInfo })
 
   useEffect(() => {
-    if (engine) qc.invalidateQueries({ queryKey: ['train-history'] })
+    if (!engine) return
+    qc.invalidateQueries({ queryKey: ['train-history'] })
+    qc.invalidateQueries({ queryKey: ['files-browser'] })   // new .engine shows up in Files
   }, [engine, qc])
 
   const start = async () => {

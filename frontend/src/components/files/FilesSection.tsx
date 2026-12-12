@@ -3,6 +3,8 @@ import { useQuery, useMutation } from '@tanstack/react-query'
 import { browsePath, fsMkdir, fsDelete, fsMove, fsDownloadUrl, uploadFile } from '../../lib/api'
 import { Spinner } from '../ui/Spinner'
 import { Button } from '../ui/Button'
+import { ExportTrtButton } from '../train/TrainModel'
+import { can, useMe } from '../../lib/auth'
 
 const fmtSize = (bytes: number) => {
   if (bytes < 1024) return `${bytes} B`
@@ -45,6 +47,7 @@ interface MoveState {
 }
 
 export function FilesSection() {
+  const me = useMe()
   const [cwd, setCwd] = useState('/villapro-data')
   const [manualPath, setManualPath] = useState('/villapro-data')
   const [newFolderMode, setNewFolderMode] = useState(false)
@@ -480,6 +483,9 @@ export function FilesSection() {
                     <td className="px-4 py-2.5 text-right text-xs text-slate-500 whitespace-nowrap hidden sm:table-cell">{fmtSize(file.size)}</td>
                     <td className="px-4 py-2.5 text-right text-xs text-slate-500 whitespace-nowrap hidden md:table-cell">{fmtDate(file.modified)}</td>
                     <td className="px-4 py-2.5 text-right">
+                      <div className="flex items-center gap-3 justify-end">
+                      {/* visible without hover, so the conversion progress stays on screen */}
+                      {file.name.endsWith('.pt') && can(me, 'train') && <ExportTrtButton modelPath={fullPath} compact />}
                       <div className="flex items-center gap-3 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
                         <a
                           href={fsDownloadUrl(fullPath)}
@@ -494,6 +500,7 @@ export function FilesSection() {
                           onClick={() => { setConfirm({ path: fullPath, name: file.name, isDir: false }); setDeleteErr(''); setMoving(null) }}
                           className="text-xs text-slate-600 hover:text-red-400 cursor-pointer"
                         >Delete</button>
+                      </div>
                       </div>
                     </td>
                   </tr>

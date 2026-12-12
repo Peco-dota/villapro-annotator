@@ -152,6 +152,9 @@ echo "    Trvá to 5 až 20 minút. Aplikáciu na ten čas zastavím, aby mala k
 trap 'docker compose up -d >/dev/null 2>&1' EXIT
 docker compose stop >/dev/null 2>&1
 docker rm -f visionq-kontrola >/dev/null 2>&1   # zvyšok po prerušenej kontrole
+# Po rozbalení dát je RAM plná cache súborov a na L4T r36.4.7 si GPU (nvmap) pamäť z cache neuvoľní
+# → "NvMapMemAllocInternalTagged ... error 12". Vyprázdnime cache; cez docker, aby netreba sudo.
+docker run --rm --privileged --entrypoint sh "visionq-jetson:$VERSION" -c 'sync; echo 3 > /proc/sys/vm/drop_caches' >/dev/null 2>&1 || true
 SC_OUT=$(mktemp)
 docker compose run --rm -T --no-deps --name visionq-kontrola visionq python3 - <<'PY' | tee "$SC_OUT"
 # Hardware self-check: proves PyTorch, the .pt model, TensorRT conversion and the TensorRT
@@ -259,6 +262,7 @@ docker compose up -d >/dev/null 2>&1; trap - EXIT
 wait_app || fail "Aplikácia sa po kontrole znova nespustila. Podrobnosti zobrazí príkaz:  docker compose logs"
 case "$CHECK" in
   "VYSLEDOK: OK"*) echo "$CHECK" > "$STAMP" 2>/dev/null
+                   rm -f "$DATA_DIR/kontrola-log.txt" 2>/dev/null   # záznam z predošlej neúspešnej kontroly
                    ok "Grafický čip, PyTorch a TensorRT na tomto zariadení fungujú" ;;
   *) echo -e "    \033[1;31mCHYBA\033[0m  Kontrola neprešla. Aplikácia beží, ale detekcia na grafickom čipe nemusí fungovať."
      echo "           Pošlite celý tento výpis dodávateľovi."
