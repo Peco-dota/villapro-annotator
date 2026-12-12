@@ -44,14 +44,16 @@ WORKDIR /app
 # Pre-install CUDA-enabled PyTorch when building the GPU image so that
 # ultralytics (which depends on torch) doesn't pull the CPU build from PyPI.
 ARG CUDA_TORCH=false
+# Pinned versions (server/constraints.txt): unpinned builds pull newer torch that breaks training
+COPY server/constraints.txt ./
 RUN if [ "$CUDA_TORCH" = "true" ]; then \
-      pip3 install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu121 && \
+      pip3 install --no-cache-dir -c constraints.txt torch torchvision --index-url https://download.pytorch.org/whl/cu121 && \
       # TensorRT for .engine export/inference — otherwise ultralytics pip-installs it on first use (minutes, fails offline)
       pip3 install --no-cache-dir tensorrt-cu12==10.15.1.29; \
     fi
 
 COPY server/requirements.txt ./
-RUN pip3 install --no-cache-dir -r requirements.txt
+RUN pip3 install --no-cache-dir -c constraints.txt -r requirements.txt
 
 # Copy server source
 COPY server/ ./
