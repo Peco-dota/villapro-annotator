@@ -44,7 +44,9 @@ function ChangePasswordSection() {
 
   const mut = useMutation({
     mutationFn: () => changePassword(form.current, form.next),
-    onSuccess: () => {
+    onSuccess: (data: { access_token?: string }) => {
+      // a new password ends all other sessions; keep this one with the fresh token
+      if (data?.access_token) localStorage.setItem('visionq_token', data.access_token)
       setOk(true)
       setErr('')
       setForm({ current: '', next: '', confirm: '' })
@@ -205,7 +207,10 @@ function UserRow({ u, isMe }: { u: UserAccount; isMe: boolean }) {
   })
   const pwMut = useMutation({
     mutationFn: (password: string) => updateUser(u.username, { password }),
-    onSuccess: () => { setErr(''); alert(`Password for "${u.username}" changed.`) },
+    onSuccess: (data: { access_token?: string }) => {
+      if (data?.access_token) localStorage.setItem('visionq_token', data.access_token)  // own password
+      setErr(''); alert(`Password for "${u.username}" changed.`)
+    },
     onError: e => setErr(errMsg(e, 'Failed to change password.')),
   })
   const delMut = useMutation({

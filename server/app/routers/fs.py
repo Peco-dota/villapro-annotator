@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app.auth import require_perm
+from app.auth import MODEL_EXTS as CODE_MODEL_EXTS, check_path, data_root, require_perm
 
 # Modules that use the file picker (browse, new folder, upload). API tokens never qualify.
 _PICKER = require_perm("data", "train", "detection_manage", "files")
@@ -16,8 +16,8 @@ router = APIRouter(prefix="/api/fs", tags=["filesystem"])
 
 @router.get("/home")
 def get_home(_user: dict = Depends(_PICKER)):
-    """Return the server's home directory — a safe starting point for the file picker."""
-    return {"home": os.path.expanduser("~")}
+    """Return the data folder — the starting point for the file picker."""
+    return {"home": data_root()}
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif", ".webp"}
 VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v"}
@@ -55,9 +55,9 @@ def _video_duration(path: str) -> float | None:
 
 @router.get("/browse")
 def browse(
-    path: str = "/",
+    path: str = "",
     filter: str = "any",
-    _user: dict = Depends(_PICKER),
+    user: dict = Depends(_PICKER),
 ):
     """
     Browse a directory on the server filesystem.
@@ -70,7 +70,9 @@ def browse(
     """
     # Resolve and validate path
     try:
-        cwd = os.path.realpath(os.path.abspath(path))
+        cwd = check_path(user, path or data_root())
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid path.")
 
@@ -115,6 +117,8 @@ def browse(
                 })
 
     parent = str(os.path.dirname(cwd)) if cwd != os.path.dirname(cwd) else None
+    if parent and user.get("role") != "admin" and cwd == data_root():
+        parent = None  # non-admins cannot go above the data folder
 
     return {
         "cwd": cwd,
@@ -130,12 +134,12 @@ class MkdirRequest(BaseModel):
 
 
 @router.post("/mkdir", status_code=201)
-def mkdir(req: MkdirRequest, _user: dict = Depends(_PICKER)):
+def mkdir(req: MkdirRequest, user: dict = Depends(_PICKER)):
     """Create a new directory inside `parent`."""
     name = req.name.strip()
     if not name or "/" in name or "\\" in name or name in (".", ".."):
         raise HTTPException(status_code=400, detail="Invalid folder name.")
-    parent = os.path.realpath(os.path.abspath(req.parent))
+    parent = check_path(user, req.parent, write=True)
     if not os.path.isdir(parent):
         raise HTTPException(status_code=404, detail="Parent directory not found.")
     new_dir = os.path.join(parent, name)
@@ -152,7 +156,7 @@ def mkdir(req: MkdirRequest, _user: dict = Depends(_PICKER)):
 async def upload_file(
     file: UploadFile = File(...),
     dest: str = Query(..., description="Destination directory on the server"),
-    _user: dict = Depends(_PICKER),
+    user: dict = Depends(_PICKER),
 ):
     """Upload a file from the client to a server directory.
 
@@ -160,7 +164,7 @@ async def upload_file(
     If a file with the same name already exists the upload is saved as
     filename_1.ext, filename_2.ext, etc.
     """
-    dest_dir = os.path.realpath(os.path.abspath(dest))
+    dest_dir = check_path(user, dest, write=True)
 
     try:
         os.makedirs(dest_dir, exist_ok=True)
@@ -178,6 +182,7 @@ async def upload_file(
     while os.path.exists(final_path):
         final_path = os.path.join(dest_dir, f"{base}_{counter}{ext}")
         counter += 1
+    check_path(user, final_path, write=True)  # model files need Training / Detection create-edit
 
     try:
         with open(final_path, "wb") as out:
@@ -204,15 +209,18 @@ class MoveRequest(BaseModel):
 
 
 @router.post("/move")
-def move_path(req: MoveRequest, _user: dict = Depends(require_perm("files"))):
+def move_path(req: MoveRequest, user: dict = Depends(require_perm("files"))):
     """Move or rename a file or directory. `dest` may be a directory (item is moved inside) or a full target path."""
-    src = os.path.realpath(os.path.abspath(req.src))
+    src = check_path(user, req.src)
     if not os.path.exists(src):
         raise HTTPException(status_code=404, detail="Source path not found.")
+    if src == data_root():
+        raise HTTPException(status_code=400, detail="The data folder itself cannot be moved.")
     dest = os.path.abspath(req.dest)
     if os.path.isdir(dest):
         dest = os.path.join(dest, os.path.basename(src))
-    dest = os.path.realpath(dest)
+    # renaming something into a model file counts as adding one; moving an existing model does not
+    dest = check_path(user, dest, write=not src.lower().endswith(CODE_MODEL_EXTS))
     if dest == src:
         return {"src": src, "dest": dest}
     if os.path.exists(dest):
@@ -233,11 +241,13 @@ class DeleteRequest(BaseModel):
 
 
 @router.delete("/delete")
-def delete_path(req: DeleteRequest, _user: dict = Depends(require_perm("files"))):
+def delete_path(req: DeleteRequest, user: dict = Depends(require_perm("files"))):
     """Delete a file or directory. Pass recursive=true to delete non-empty directories."""
-    real_path = os.path.realpath(os.path.abspath(req.path))
+    real_path = check_path(user, req.path)
     if not os.path.exists(real_path):
         raise HTTPException(status_code=404, detail="Path not found.")
+    if real_path == data_root():
+        raise HTTPException(status_code=400, detail="The data folder itself cannot be deleted.")
     try:
         if os.path.isfile(real_path) or os.path.islink(real_path):
             os.unlink(real_path)
@@ -254,9 +264,9 @@ def delete_path(req: DeleteRequest, _user: dict = Depends(require_perm("files"))
 
 
 @router.get("/download")
-def download_file(path: str, _user: dict = Depends(require_perm("files"))):
+def download_file(path: str, user: dict = Depends(require_perm("files"))):
     """Serve a file as a download."""
-    real_path = os.path.realpath(os.path.abspath(path))
+    real_path = check_path(user, path)
     if not os.path.isfile(real_path):
         raise HTTPException(status_code=404, detail="File not found.")
     return FileResponse(real_path, filename=os.path.basename(real_path))

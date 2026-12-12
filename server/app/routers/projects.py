@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app.auth import require_user, require_perm
+from app.auth import check_path, require_user, require_perm
 from app.project import Project
 from app.utils import load_recent_projects, add_recent_project, remove_recent_project
 
@@ -94,6 +94,7 @@ class OpenProjectRequest(BaseModel):
 
 @router.post("/open")
 def open_project(req: OpenProjectRequest, _user: dict = Depends(require_perm("data"))):
+    check_path(_user, req.path)
     if not os.path.isfile(req.path):
         raise HTTPException(status_code=404, detail="File not found.")
     try:
@@ -119,6 +120,7 @@ def create_project(req: CreateProjectRequest, current_user: dict = Depends(requi
     if not req.image_folders:
         raise HTTPException(status_code=400, detail="At least one image folder is required.")
     for folder in req.image_folders:
+        check_path(current_user, folder)
         if not os.path.isdir(folder):
             raise HTTPException(status_code=400, detail=f"Folder does not exist: {folder}")
 
@@ -131,6 +133,9 @@ def create_project(req: CreateProjectRequest, current_user: dict = Depends(requi
     else:
         user_dir = _user_projects_dir(current_user["username"])
         save_path = str(user_dir / (req.name + ".annotatex"))
+    check_path(current_user, save_path, write=True)
+    if req.coco_json_path:
+        check_path(current_user, req.coco_json_path)
 
     p = Project()
     p.name = req.name
@@ -201,6 +206,7 @@ class SaveAsRequest(BaseModel):
 
 @router.post("/save-as")
 def save_project_as(req: SaveAsRequest, _user: dict = Depends(require_perm("data"))):
+    check_path(_user, req.new_path, write=True)
     p = _get_project(req.path)
     try:
         p.save(req.new_path)
@@ -229,7 +235,7 @@ def list_images(path: str, _user: dict = Depends(require_perm("data"))):
 @router.get("/images/file")
 def get_image_file(path: str, filename: str, _user: dict = Depends(require_perm("data"))):
     p = _get_project(path)
-    img_path = p.image_path(filename)
+    img_path = check_path(_user, p.image_path(filename))  # filename may be absolute
     if not os.path.isfile(img_path):
         raise HTTPException(status_code=404, detail="Image file not found.")
     return FileResponse(img_path)

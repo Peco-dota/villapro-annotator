@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse, Response
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from app.auth import require_user, require_admin, check_service_access, require_perm
+from app.auth import require_user, require_admin, check_service_access, require_perm, has_perm, check_path
 from app.detection_service import (
     get_registry, ServiceConfig,
     STATE_STOPPED, STATE_LOADING, STATE_RUNNING, STATE_ERROR,
@@ -155,8 +155,12 @@ class ServiceConfigIn(BaseModel):
     dir_signal_threshold: float = 0.005
 
 
-def _cfg_to_dict(cfg: ServiceConfig, registry) -> dict:
+def _cfg_to_dict(cfg: ServiceConfig, registry, user: Optional[dict] = None) -> dict:
     d = cfg.to_dict()
+    if user is not None and not has_perm(user, "detection_manage"):
+        # camera password and frame-cache key only for people who may edit the service
+        d["rtsp_password"] = ""
+        d["cache_token"] = ""
     d["state"] = registry.get_state(cfg.name)
     svc = registry.get_service(cfg.name)
     d["log"] = [str(e) for e in (svc.get_log_entries() if svc else [])]
@@ -178,7 +182,7 @@ def list_services(user: dict = Depends(require_perm("detection_view"))):
         allowed = user.get("services", [])
         if allowed:
             configs = [c for c in configs if c.name in allowed]
-    return [_cfg_to_dict(c, reg) for c in configs]
+    return [_cfg_to_dict(c, reg, user) for c in configs]
 
 
 @router.get("/services/{name}")
@@ -188,7 +192,7 @@ def get_service(name: str, user: dict = Depends(require_perm("detection_view")))
     cfg = reg.get_config(name)
     if cfg is None:
         raise HTTPException(status_code=404, detail=f"Service '{name}' not found.")
-    return _cfg_to_dict(cfg, reg)
+    return _cfg_to_dict(cfg, reg, user)
 
 
 @router.post("/services", status_code=201)
@@ -433,7 +437,9 @@ def start_debug(name: str, path: Optional[str] = None,
     svc = get_registry().get_service(name)
     if svc is None:
         raise HTTPException(status_code=404, detail=f"Service '{name}' not found in registry. Make sure it is running.")
-    if not path:
+    if path:
+        path = check_path(_user, path, write=True)  # opened with "w": never over the account DB or configs
+    else:
         from datetime import datetime
         data_root = os.environ.get("VISIONQ_DATA", "/data")
         debug_dir = os.path.join(data_root, "debug", name)
@@ -685,8 +691,8 @@ def stop_tcp_push(name: str, _user: dict = Depends(require_perm("detection_manag
 
 
 @router.get("/tcp/status")
-def tcp_status(_user: dict = Depends(require_perm("detection_view"))):
-    return get_tcp_registry().get_status()
+def tcp_status(user: dict = Depends(require_perm("detection_view"))):
+    return [s for s in get_tcp_registry().get_status() if check_service_access(user, s["service"], "results")]
 
 
 # ── SSE stream ────────────────────────────────────────────────────────────────
@@ -796,10 +802,10 @@ async def ndjson_stream(name: str, request: Request, token: Optional[str] = None
 # ── Result receiver (built-in push endpoint for services) ─────────────────────
 
 @router.post("/results")
-async def receive_result(request: Request):
-    """Internal endpoint — detection services POST results here.
-    Fans out to SSE subscribers and TCP push clients.
-    This endpoint is intentionally open (no token) so services can push without auth.
+async def receive_result(request: Request, _admin: dict = Depends(require_admin)):
+    """Inject a result as if a service produced it (admin only — testing/diagnostics).
+    Fans out to SSE subscribers, TCP push clients and counters, so it must never be open:
+    a forged gate_open would reach gate controllers. Services themselves use _notify_internal.
     """
     try:
         payload = await request.json()
@@ -839,7 +845,7 @@ _result_buffer: dict[str, deque] = {}
 
 
 @router.post("/results/buffer")
-async def buffer_result(request: Request):
+async def buffer_result(request: Request, _admin: dict = Depends(require_admin)):
     """Same as /results but also stores in buffer for polling."""
     try:
         payload = await request.json()

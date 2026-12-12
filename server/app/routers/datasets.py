@@ -12,12 +12,20 @@ from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app.auth import require_user, require_perm
+from app.auth import check_path, require_user, require_perm
 from app.augmentation import AugConfig, run_augmentation, augment_from_folder
 from app.utils import export_yolo, export_coco, batch_export_yolo, split_dataset
 from app.routers.projects import _get_project
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])
+
+
+def _paths_ok(user: dict, read: list, write: list = ()) -> None:
+    """Non-admins: sources and outputs must be inside the data folder (403 otherwise)."""
+    for path in read:
+        check_path(user, path)
+    for path in write:
+        check_path(user, path, write=True)
 
 # Simple job tracker for long-running operations
 _jobs: dict[str, dict] = {}  # job_id -> {status, result, error, epoch, total_epochs}
@@ -136,6 +144,7 @@ class AutoAnnotateRequest(BaseModel):
 @router.post("/auto-annotate")
 def start_auto_annotate(req: AutoAnnotateRequest, background_tasks: BackgroundTasks,
                         _user: dict = Depends(require_perm("data"))):
+    _paths_ok(_user, [req.model_path, req.project_path])
     if not os.path.isfile(req.model_path):
         raise HTTPException(status_code=400, detail=f"Model file not found: {req.model_path}")
 
@@ -255,6 +264,7 @@ class ExportYoloRequest(BaseModel):
 @router.post("/export/yolo")
 def export_yolo_endpoint(req: ExportYoloRequest, background_tasks: BackgroundTasks,
                          _user: dict = Depends(require_perm("data"))):
+    _paths_ok(_user, [req.project_path], [req.output_dir])
     p = _get_project(req.project_path)
     job_id = _new_job()
 
@@ -283,6 +293,7 @@ class ExportCocoRequest(BaseModel):
 @router.post("/export/coco")
 def export_coco_endpoint(req: ExportCocoRequest, background_tasks: BackgroundTasks,
                          _user: dict = Depends(require_perm("data"))):
+    _paths_ok(_user, [req.project_path], [req.output_dir])
     p = _get_project(req.project_path)
     job_id = _new_job()
 
@@ -310,6 +321,7 @@ class BatchExportRequest(BaseModel):
 @router.post("/export/batch")
 def batch_export_endpoint(req: BatchExportRequest, background_tasks: BackgroundTasks,
                           _user: dict = Depends(require_perm("data"))):
+    _paths_ok(_user, req.sources, [req.output_dir])
     for src in req.sources:
         if not os.path.exists(src):
             raise HTTPException(status_code=400, detail=f"Source not found: {src}")
@@ -361,6 +373,7 @@ class SplitRequest(BaseModel):
 @router.post("/split")
 def split_dataset_endpoint(req: SplitRequest, background_tasks: BackgroundTasks,
                            _user: dict = Depends(require_perm("data"))):
+    _paths_ok(_user, [], [req.folder])
     if not os.path.isdir(req.folder):
         raise HTTPException(status_code=400, detail="Folder not found.")
 
@@ -447,6 +460,7 @@ def _build_aug_config(req) -> AugConfig:
 @router.post("/augment/project")
 def augment_project_endpoint(req: AugmentProjectRequest, background_tasks: BackgroundTasks,
                              _user: dict = Depends(require_perm("data"))):
+    _paths_ok(_user, [req.project_path], [req.output_dir])
     p = _get_project(req.project_path)
     cfg = _build_aug_config(req)
     job_id = _new_job()
@@ -465,6 +479,7 @@ def augment_project_endpoint(req: AugmentProjectRequest, background_tasks: Backg
 @router.post("/augment/folder")
 def augment_folder_endpoint(req: AugmentFolderRequest, background_tasks: BackgroundTasks,
                             _user: dict = Depends(require_perm("data"))):
+    _paths_ok(_user, [], [req.folder])
     if not os.path.isdir(req.folder):
         raise HTTPException(status_code=400, detail="Folder not found.")
 

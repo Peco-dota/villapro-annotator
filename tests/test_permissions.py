@@ -39,7 +39,7 @@ EXPECTED = [
     ("*", r"/api/(projects|annotations)/.*", D),
     # detection
     ("GET", r"/api/detection/services/\{name\}/cache/.*", OPEN),        # own cache token
-    ("POST", r"/api/detection/results(/buffer)?", OPEN),                # internal push from services
+    ("POST", r"/api/detection/results(/buffer)?", ADMIN),               # injects results → gates, counters
     ("POST", r"/api/detection/services(/\{name\}/(duplicate|debug/.*|dataset/.*|tcp/.*))?", M),
     ("DELETE", r"/api/detection/services/\{name\}", M),
     ("POST", r"/api/detection/services/\{name\}/preview/(start|stop)", V),

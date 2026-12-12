@@ -9,12 +9,13 @@ Run inside the app image so all server dependencies are present:
 ```bash
 # from WSL, in the repo root
 docker run --rm -v "$PWD":/repo -w /repo --entrypoint sh visionq:latest -c \
-  "python3 tests/test_users.py && python3 tests/test_permissions.py"
+  "python3 tests/test_users.py && python3 tests/test_permissions.py && python3 tests/test_security.py"
 ```
 
 | File | What it checks |
 |---|---|
 | `test_users.py` | default `admin / villapro-2026`, create/edit/delete users, validation, last-admin protection, password reset, permission changes apply without re-login, old `customer` rows migrated |
+| `test_security.py` | one check per hole from the 2026-12 review: result injection needs admin, non-admins stay in the data folder (no accounts/configs/tokens, no new model files unless Training / Detection create-edit), camera password and cache key hidden from viewers and tokens, a new password ends old sessions, TCP status per token scope |
 | `test_permissions.py` | **every** API endpoint (read from the OpenAPI schema) × logged out / admin / one user per permission / no-permission user / API token. Fails on any wrong allow/deny **and on any endpoint not classified in its `EXPECTED` table** — add new endpoints there. |
 
 ## 2. Live (real server, GPU, video, model)

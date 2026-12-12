@@ -48,7 +48,8 @@ def change_password(req: ChangePasswordRequest, current_user: dict = Depends(req
     if len(req.new_password) < 6:
         raise HTTPException(status_code=400, detail="New password must be at least 6 characters.")
     update_password(current_user["username"], req.new_password)
-    return {"ok": True}
+    # the new password ends every other session; this one continues with a fresh token
+    return {"ok": True, "access_token": create_access_token(user["username"], user["role"])}
 
 
 # ── User management (admin only) ──────────────────────────────────────────────
@@ -107,14 +108,16 @@ def add_user(req: UserCreate, _admin: dict = Depends(require_admin)):
 
 
 @router.patch("/users/{username}")
-def edit_user(username: str, req: UserUpdate, _admin: dict = Depends(require_admin)):
+def edit_user(username: str, req: UserUpdate, admin: dict = Depends(require_admin)):
     user = _user_or_404(username)
     _check_fields(req.role, req.permissions, req.password)
     if req.role == "user" and user["role"] == "admin" and count_admins() <= 1:
         raise HTTPException(status_code=400, detail="This is the last administrator — it cannot be demoted.")
     update_user(username, role=req.role, permissions=req.permissions)
     if req.password is not None:
-        update_password(username, req.password)
+        update_password(username, req.password)   # also logs that user out everywhere
+        if username == admin["username"]:
+            return {"ok": True, "access_token": create_access_token(username, admin["role"])}
     return {"ok": True}
 
 

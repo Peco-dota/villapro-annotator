@@ -17,6 +17,7 @@ NOTE: The original API token system has been commented out below.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -42,10 +43,17 @@ if _SECRET == _DEFAULT_SECRET:
 _TOKEN_EXPIRE_HOURS = 24 * 7  # 1 week
 
 
+def _password_version(hashed_password: str) -> str:
+    # bcrypt re-salts on every change, so this changes with every new password
+    return hashlib.sha256(hashed_password.encode()).hexdigest()[:16]
+
+
 def create_access_token(username: str, role: str) -> str:
+    user = get_user(username)
     expire = datetime.now(timezone.utc) + timedelta(hours=_TOKEN_EXPIRE_HOURS)
     return jwt.encode(
-        {"sub": username, "role": role, "exp": expire},
+        {"sub": username, "role": role, "exp": expire,
+         "pv": _password_version(user["hashed_password"]) if user else ""},
         _SECRET,
         algorithm=_ALGORITHM,
     )
@@ -76,7 +84,8 @@ def user_from_token(raw: str) -> Optional[dict]:
     """Resolve a JWT or API token to the current user context, or None if invalid.
 
     JWT users are re-read from the database on every request, so a role or permission
-    change (or a deleted account) takes effect immediately, not when the token expires.
+    change, a deleted account or a new password takes effect immediately, not when the
+    token expires.
     """
     try:
         payload = jwt.decode(raw, _SECRET, algorithms=[_ALGORITHM])
@@ -84,7 +93,7 @@ def user_from_token(raw: str) -> Optional[dict]:
         payload = None
     if payload is not None:
         user = get_user(payload.get("sub", ""))
-        if not user:
+        if not user or payload.get("pv") != _password_version(user["hashed_password"]):
             return None
         perms = list(PERMISSIONS) if user["role"] == "admin" else user["permissions"]
         return {"username": user["username"], "role": user["role"], "permissions": perms}
@@ -158,6 +167,42 @@ def check_service_access(user: dict, service_name: str, permission: str) -> bool
         return False
     allowed_perms: list = user.get("permissions", ["stream", "results", "control"])
     return permission in allowed_perms
+
+
+# Model files are unpickled when loaded, i.e. they can carry code. Only people trusted to pick
+# models (Training, Detection create/edit) may put them on disk.
+MODEL_EXTS = (".pt", ".pth", ".engine", ".onnx", ".pkl")
+
+
+def data_root() -> str:
+    return os.path.realpath(os.environ.get("VISIONQ_DATA", os.path.expanduser("~")))
+
+
+def _within(path: str, parent: str) -> bool:
+    return path == parent or path.startswith(parent.rstrip(os.sep) + os.sep)
+
+
+def check_path(user: dict, path: str, write: bool = False) -> str:
+    """Resolve `path` for a file operation by `user`; return the real path or raise 403.
+
+    Admins may use any path. Everyone else stays inside the data folder and never reaches
+    the account database, service configs or API-token store; writing model files needs
+    Training or Detection create/edit.
+    """
+    real = os.path.realpath(os.path.abspath(path))
+    if user.get("role") == "admin":
+        return real
+    from app.config import get_config
+    from app.db import DB_PATH
+    secrets_ = (os.path.realpath(DB_PATH.parent), os.path.realpath(get_config().path))
+    if not _within(real, data_root()) or any(_within(real, s) for s in secrets_):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail=f"Access outside the data folder {data_root()} is not allowed.")
+    if write and real.lower().endswith(MODEL_EXTS) and not (
+            has_perm(user, "train") or has_perm(user, "detection_manage")):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Only Training or Detection create/edit users may add or replace model files.")
+    return real
 
 
 # ── Legacy API token system (commented out — keep for future re-enablement) ───
